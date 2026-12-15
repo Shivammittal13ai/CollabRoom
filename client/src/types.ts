@@ -117,6 +117,15 @@ export interface ActivityEntry {
   created_at: number;
 }
 
+export interface ChatMessage {
+  id: string;
+  room_code: string;
+  sender: string;
+  recipient: string | null;
+  body: string;
+  created_at: number;
+}
+
 export interface PresenceMember {
   id: string;
   name: string;

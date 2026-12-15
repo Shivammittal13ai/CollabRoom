@@ -110,12 +110,22 @@ db.exec(`
     created_at INTEGER NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    room_code TEXT NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
+    sender TEXT NOT NULL,
+    recipient TEXT,
+    body TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_folders_room ON folders(room_code);
   CREATE INDEX IF NOT EXISTS idx_items_room ON items(room_code);
   CREATE INDEX IF NOT EXISTS idx_versions_item ON item_versions(item_id);
   CREATE INDEX IF NOT EXISTS idx_comments_item ON comments(item_id);
   CREATE INDEX IF NOT EXISTS idx_invites_room ON invites(room_code);
   CREATE INDEX IF NOT EXISTS idx_activities_room ON activities(room_code);
+  CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_code);
 `);
 
 const safeAlter = (sql) => {

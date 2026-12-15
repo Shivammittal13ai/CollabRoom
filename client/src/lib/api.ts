@@ -1,5 +1,6 @@
 import type {
   ActivityEntry,
+  ChatMessage,
   CloudStatus,
   Comment,
   Folder,
@@ -332,5 +333,21 @@ export const api = {
     else if (folderId) params.set('folderId', folderId);
     if (passcode) params.set('passcode', passcode);
     return `/api/rooms/${encodeURIComponent(code)}/download-zip?${params.toString()}`;
+  },
+
+  getMessages(code: string, auth: AuthContext) {
+    return request<ChatMessage[]>(`/api/rooms/${encodeURIComponent(code)}/messages`, {}, auth);
+  },
+
+  sendMessage(code: string, body: string, recipient: string | null, auth: AuthContext) {
+    return request<ChatMessage>(
+      `/api/rooms/${encodeURIComponent(code)}/messages`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sender: auth.memberName, body, recipient }),
+      },
+      auth
+    );
   },
 };

@@ -16,6 +16,7 @@ import {
   Image as ImageIcon,
   Layers,
   LogOut,
+  MessageCircle,
   Play,
   Search,
   Shield,
@@ -31,6 +32,7 @@ import { getSocket } from '../lib/socket';
 import type { ThemeId } from '../lib/theme';
 import type {
   ActivityEntry,
+  ChatMessage,
   CloudStatus,
   Comment,
   Folder,
@@ -43,6 +45,7 @@ import type {
   SavedSession,
 } from '../types';
 import { AdminModal } from './AdminModal';
+import { ChatModal } from './ChatModal';
 import { MediaCard } from './MediaCard';
 import { MediaEditorModal } from './MediaEditorModal';
 import { Modal } from './Modal';
@@ -97,6 +100,10 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
   const [showAdmin, setShowAdmin] = useState(false);
   const [showSlideshow, setShowSlideshow] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
+  const [showChat, setShowChat] = useState(false);
+  const [chatChannel, setChatChannel] = useState<string>('group');
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [unreadByChannel, setUnreadByChannel] = useState<Record<string, number>>({});
   const [showZipModal, setShowZipModal] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -174,6 +181,10 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
   myRoleRef.current = myRole;
   const soundEnabledRef = useRef<boolean>(soundEnabled);
   soundEnabledRef.current = soundEnabled;
+  const showChatRef = useRef<boolean>(showChat);
+  showChatRef.current = showChat;
+  const chatChannelRef = useRef<string>(chatChannel);
+  chatChannelRef.current = chatChannel;
 
   useEffect(() => {
     let mounted = true;
@@ -192,6 +203,10 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
       .catch((err) => {
         if (mounted) setError(err instanceof Error ? err.message : 'Failed to load room');
       });
+
+    api.getMessages(session.code, auth).then((msgs) => {
+      if (mounted) setMessages(msgs);
+    }).catch(() => {});
 
     const socket = getSocket();
     const joinRoom = () => {
@@ -252,6 +267,24 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
         if (soundEnabledRef.current) playNotificationChime();
       }
     };
+    const onChatMessage = (msg: ChatMessage) => {
+      setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+      const isMe = msg.sender.toLowerCase() === session.memberName.toLowerCase();
+      if (!isMe) {
+        const key = msg.recipient ? msg.sender.toLowerCase() : 'group';
+        const viewingThis =
+          showChatRef.current && chatChannelRef.current.toLowerCase() === key;
+        if (!viewingThis) {
+          setUnreadByChannel((prev) => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
+          showToast(
+            msg.recipient
+              ? `Private DM from ${msg.sender}: ${msg.body.slice(0, 40)}`
+              : `${msg.sender}: ${msg.body.slice(0, 40)}`
+          );
+          if (soundEnabledRef.current) playNotificationChime();
+        }
+      }
+    };
 
     socket.on('connect', joinRoom);
     socket.on('room:presence', onPresence);
@@ -264,6 +297,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
     socket.on('item:deleted', onItemDeleted);
     socket.on('comment:added', onCommentAdded);
     socket.on('activity:added', onActivityAdded);
+    socket.on('chat:message', onChatMessage);
 
     return () => {
       mounted = false;
@@ -278,6 +312,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
       socket.off('item:deleted', onItemDeleted);
       socket.off('comment:added', onCommentAdded);
       socket.off('activity:added', onActivityAdded);
+      socket.off('chat:message', onChatMessage);
     };
   }, [session.code, session.memberName, auth, showToast]);
 
@@ -463,6 +498,20 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
     session.passcode,
     Array.from(selectedIds)
   );
+
+  const totalUnreadChat = Object.values(unreadByChannel).reduce((a, b) => a + b, 0);
+
+  function openChatChannel(channel: string) {
+    setChatChannel(channel);
+    setShowChat(true);
+    const key = channel === 'group' ? 'group' : channel.toLowerCase();
+    setUnreadByChannel((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
 
   return (
     <div className="workspace">
@@ -651,6 +700,14 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
               {copiedLink ? <Check size={14} color="var(--success)" /> : <Copy size={14} />}
               {copiedLink ? 'Invite Copied!' : 'Copy Invite'}
             </button>
+            <button type="button" className="btn btn-sm" onClick={() => openChatChannel(chatChannel)}>
+              <MessageCircle size={14} /> Chat
+              {totalUnreadChat > 0 && (
+                <span className="count-pill" style={{ background: 'var(--accent)', color: '#fff' }}>
+                  {totalUnreadChat}
+                </span>
+              )}
+            </button>
             <button type="button" className="btn btn-sm" onClick={() => setShowActivity(true)}>
               <Activity size={14} /> Activity ({activities.length})
             </button>
@@ -671,13 +728,23 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
           </div>
 
           <div className="presence-row">
-            {onlineMembers.map((m) => (
-              <span key={m.id} className="member-chip">
-                <span className="online-dot" />
-                {m.name}
-                {m.name === session.memberName ? ' (you)' : ''}
-              </span>
-            ))}
+            {onlineMembers.map((m) => {
+              const isSelf = m.name.toLowerCase() === session.memberName.toLowerCase();
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  className="member-chip"
+                  style={{ cursor: isSelf ? 'default' : 'pointer' }}
+                  title={isSelf ? 'You' : `Click to privately message ${m.name}`}
+                  onClick={() => !isSelf && openChatChannel(m.name)}
+                >
+                  <span className="online-dot" />
+                  {m.name}
+                  {isSelf ? ' (you)' : ''}
+                </button>
+              );
+            })}
           </div>
         </header>
 
@@ -1039,6 +1106,18 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
           </div>
         </div>
       </Modal>
+      <ChatModal
+        open={showChat}
+        onClose={() => setShowChat(false)}
+        roomCode={session.code}
+        auth={auth}
+        messages={messages}
+        members={roomMembers}
+        onlineMembers={onlineMembers}
+        unreadByChannel={unreadByChannel}
+        activeChannel={chatChannel}
+        onSelectChannel={openChatChannel}
+      />
     </div>
   );
 }

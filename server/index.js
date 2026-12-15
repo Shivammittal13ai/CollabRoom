@@ -868,6 +868,50 @@ app.post('/api/rooms/:code/items/:itemId/reactions', verifyRoomAccess, (req, res
   res.json(updated);
 });
 
+// Real-time Chat (Group + Private DMs)
+app.get('/api/rooms/:code/messages', verifyRoomAccess, (req, res) => {
+  const me = req.memberName.toLowerCase();
+  const rows = db
+    .prepare(
+      `SELECT * FROM messages
+       WHERE room_code = ?
+         AND (recipient IS NULL OR lower(sender) = ? OR lower(recipient) = ?)
+       ORDER BY created_at ASC
+       LIMIT 300`
+    )
+    .all(req.room.code, me, me);
+  res.json(rows);
+});
+
+app.post('/api/rooms/:code/messages', verifyRoomAccess, (req, res) => {
+  const { body, recipient, sender } = req.body || {};
+  if (!body?.trim()) return res.status(400).json({ error: 'Message cannot be empty.' });
+
+  const cleanSender = (sender || req.memberName || 'Member').trim();
+  const cleanRecipient = recipient?.trim() ? recipient.trim() : null;
+  const msg = {
+    id: crypto.randomUUID(),
+    room_code: req.room.code,
+    sender: cleanSender,
+    recipient: cleanRecipient,
+    body: body.trim(),
+    created_at: Date.now(),
+  };
+
+  db.prepare(
+    'INSERT INTO messages (id, room_code, sender, recipient, body, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(msg.id, msg.room_code, msg.sender, msg.recipient, msg.body, msg.created_at);
+
+  if (cleanRecipient) {
+    io.to(`user:${req.room.code}:${cleanSender.toLowerCase()}`)
+      .to(`user:${req.room.code}:${cleanRecipient.toLowerCase()}`)
+      .emit('chat:message', msg);
+  } else {
+    io.to(req.room.code).emit('chat:message', msg);
+  }
+  res.status(201).json(msg);
+});
+
 // Socket.IO presence + collaborative co-editing
 const roomMembers = new Map();
 function broadcastPresence(roomCode) {
@@ -882,9 +926,23 @@ io.on('connection', (socket) => {
     socket.join(code);
     socket.data.roomCode = code;
     socket.data.memberName = (memberName || 'Member').trim();
+    socket.join(`user:${code}:${socket.data.memberName.toLowerCase()}`);
     if (!roomMembers.has(code)) roomMembers.set(code, new Map());
     roomMembers.get(code).set(socket.id, { id: socket.id, name: socket.data.memberName, joinedAt: Date.now() });
     broadcastPresence(code);
+  });
+
+  socket.on('chat:typing', ({ roomCode, sender, recipient }) => {
+    const code = (roomCode || '').toUpperCase().trim();
+    if (!code || !sender) return;
+    if (recipient) {
+      socket.to(`user:${code}:${String(recipient).toLowerCase()}`).volatile.emit('chat:typing', {
+        sender,
+        recipient,
+      });
+    } else {
+      socket.to(code).volatile.emit('chat:typing', { sender, recipient: null });
+    }
   });
 
   socket.on('collab:join', ({ roomCode, itemId }) => {
