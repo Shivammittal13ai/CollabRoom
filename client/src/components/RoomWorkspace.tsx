@@ -59,22 +59,38 @@ interface RoomWorkspaceProps {
   onLeave: () => void;
 }
 
-function playNotificationChime() {
+function playToneSequence(freqs: number[], durationSec = 0.11, wave: OscillatorType = 'sine') {
   try {
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(660, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12);
-    gain.gain.setValueAtTime(0.06, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.25);
+    freqs.forEach((freq, idx) => {
+      const start = ctx.currentTime + idx * (durationSec * 0.85);
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = wave;
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.07, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + durationSec);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + durationSec);
+    });
   } catch {}
+}
+
+function playNotificationChime() {
+  playToneSequence([660, 880], 0.12, 'sine');
+}
+
+function playJoinSound() {
+  // Bright ascending chime (C5 -> E5 -> G5)
+  playToneSequence([523.25, 659.25, 783.99], 0.11, 'sine');
+}
+
+function playLeaveSound() {
+  // Gentle descending tone (E5 -> C5 -> G4)
+  playToneSequence([659.25, 523.25, 392.0], 0.13, 'triangle');
 }
 
 export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWorkspaceProps) {
@@ -288,7 +304,10 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
     const onMemberEvent = ({ type, memberName }: { type: 'joined' | 'left'; memberName: string }) => {
       if (memberName.toLowerCase() === session.memberName.toLowerCase()) return;
       showToast(type === 'joined' ? `${memberName} joined the room` : `${memberName} left the room`);
-      if (soundEnabledRef.current) playNotificationChime();
+      if (soundEnabledRef.current) {
+        if (type === 'joined') playJoinSound();
+        else playLeaveSound();
+      }
     };
 
     socket.on('connect', joinRoom);
