@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -12,6 +13,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { MemberRole, RoomItem } from '../types';
+import { PdfThumbnail } from './PdfThumbnail';
 
 interface MediaCardProps {
   item: RoomItem;
@@ -42,8 +44,10 @@ export function MediaCard({
   onApprove,
   onReject,
 }: MediaCardProps) {
+  const [thumbBroken, setThumbBroken] = useState(false);
   const reactionEntries = Object.entries(item.reactions || {});
   const cacheBustUrl = `${item.url}?v=${item.updated_at}`;
+  const isPdf = item.mime_type === 'application/pdf' || item.original_name.toLowerCase().endsWith('.pdf');
   const canDelete =
     myRole === 'admin' ||
     (myRole === 'editor' && item.uploaded_by.toLowerCase() === memberName.toLowerCase());
@@ -56,12 +60,18 @@ export function MediaCard({
       <div className="media-thumb" onClick={() => onOpen(item)}>
         {item.kind === 'image' && <img src={cacheBustUrl} alt={item.title} loading="lazy" />}
         {item.kind === 'video' &&
-          (item.thumbUrl ? (
-            <img src={`${item.thumbUrl}?v=${item.updated_at}`} alt={item.title} loading="lazy" />
+          (item.thumbUrl && !thumbBroken ? (
+            <img
+              src={`${item.thumbUrl}?v=${item.updated_at}`}
+              alt={item.title}
+              loading="lazy"
+              onError={() => setThumbBroken(true)}
+            />
           ) : (
-            <video src={cacheBustUrl} muted preload="metadata" playsInline />
+            <video src={`${cacheBustUrl}#t=0.5`} muted preload="metadata" playsInline />
           ))}
-        {item.kind === 'file' && (
+        {item.kind === 'file' && isPdf && <PdfThumbnail url={cacheBustUrl} />}
+        {item.kind === 'file' && !isPdf && (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, color: 'var(--text-muted)' }}>
             <FileText size={38} />
             <span style={{ fontSize: '0.75rem' }}>{item.mime_type.split('/')[1] || 'FILE'}</span>
