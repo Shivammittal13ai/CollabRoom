@@ -519,7 +519,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
         <div className="brand-row">
           <div className="brand-title">
             <Layers size={20} color="var(--accent)" />
-            <span>PicsRoom</span>
+            <span>CollabRoom</span>
           </div>
           <button type="button" className="btn btn-sm" onClick={onLeave} title="Leave room">
             <LogOut size={14} />

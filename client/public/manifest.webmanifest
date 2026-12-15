@@ -1,6 +1,6 @@
 {
-  "name": "PicsRoom — Private Media & File Rooms",
-  "short_name": "PicsRoom",
+  "name": "CollabRoom — Private Media & File Rooms",
+  "short_name": "CollabRoom",
   "description": "Private collaborative rooms for sharing, organizing, and editing photos, videos, and files.",
   "start_url": "/",
   "display": "standalone",

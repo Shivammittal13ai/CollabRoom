@@ -1002,5 +1002,5 @@ if (fs.existsSync(clientDist)) {
 
 const PORT = process.env.PORT || 3001;
 server.listen(PORT, () => {
-  console.log(`PicsRoom server listening on http://localhost:${PORT}`);
+  console.log(`CollabRoom server listening on http://localhost:${PORT}`);
 });

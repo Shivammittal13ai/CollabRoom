@@ -92,7 +92,7 @@ export function Lobby({
           <Sparkles size={15} />
           Private Collaborative Media &amp; File Rooms
         </div>
-        <h1>PicsRoom</h1>
+        <h1>CollabRoom</h1>
         <p>
           Create a private room with role-based access, expiring invites, moderation queue, live
           co-editing, FFmpeg video trimming, and instant sync.

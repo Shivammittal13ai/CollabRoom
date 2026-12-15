@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: picsroom
+    name: collabroom
     runtime: node
     plan: starter
     buildCommand: npm run build:all
