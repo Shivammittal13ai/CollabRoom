@@ -1068,6 +1068,18 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
 
 // Socket.IO presence + collaborative co-editing
 const roomMembers = new Map();
+const pendingLeaveTimers = new Map();
+
+function isMemberOnline(roomCode, memberName) {
+  const map = roomMembers.get(roomCode);
+  if (!map) return false;
+  const target = memberName.toLowerCase();
+  for (const m of map.values()) {
+    if (m.name.toLowerCase() === target) return true;
+  }
+  return false;
+}
+
 function broadcastPresence(roomCode) {
   const membersMap = roomMembers.get(roomCode);
   io.to(roomCode).emit('room:presence', membersMap ? Array.from(membersMap.values()) : []);
@@ -1077,13 +1089,44 @@ io.on('connection', (socket) => {
   socket.on('room:join', ({ roomCode, memberName }) => {
     const code = (roomCode || '').toUpperCase().trim();
     if (!code) return;
+    const cleanName = (memberName || 'Member').trim();
+    const key = `${code}:${cleanName.toLowerCase()}`;
+
+    const pendingTimer = pendingLeaveTimers.get(key);
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      pendingLeaveTimers.delete(key);
+    }
+
+    const wasOnline = isMemberOnline(code, cleanName);
+
     socket.join(code);
     socket.data.roomCode = code;
-    socket.data.memberName = (memberName || 'Member').trim();
-    socket.join(`user:${code}:${socket.data.memberName.toLowerCase()}`);
+    socket.data.memberName = cleanName;
+    socket.join(`user:${code}:${cleanName.toLowerCase()}`);
     if (!roomMembers.has(code)) roomMembers.set(code, new Map());
-    roomMembers.get(code).set(socket.id, { id: socket.id, name: socket.data.memberName, joinedAt: Date.now() });
+    roomMembers.get(code).set(socket.id, { id: socket.id, name: cleanName, joinedAt: Date.now() });
     broadcastPresence(code);
+
+    if (!wasOnline && !pendingTimer) {
+      socket.to(code).emit('room:member_event', { type: 'joined', memberName: cleanName, timestamp: Date.now() });
+    }
+  });
+
+  socket.on('room:leave', ({ roomCode, memberName }) => {
+    const code = (roomCode || socket.data.roomCode || '').toUpperCase().trim();
+    const cleanName = (memberName || socket.data.memberName || '').trim();
+    if (!code || !cleanName) return;
+    socket.leave(code);
+    if (roomMembers.has(code)) {
+      roomMembers.get(code).delete(socket.id);
+      if (roomMembers.get(code).size === 0) roomMembers.delete(code);
+      broadcastPresence(code);
+    }
+    socket.data.roomCode = null;
+    if (!isMemberOnline(code, cleanName)) {
+      socket.to(code).emit('room:member_event', { type: 'left', memberName: cleanName, timestamp: Date.now() });
+    }
   });
 
   socket.on('chat:typing', ({ roomCode, sender, recipient }) => {
@@ -1135,10 +1178,22 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     const code = socket.data.roomCode;
+    const memberName = socket.data.memberName;
     if (code && roomMembers.has(code)) {
       roomMembers.get(code).delete(socket.id);
       if (roomMembers.get(code).size === 0) roomMembers.delete(code);
       broadcastPresence(code);
+
+      if (memberName && !isMemberOnline(code, memberName)) {
+        const key = `${code}:${memberName.toLowerCase()}`;
+        const timer = setTimeout(() => {
+          pendingLeaveTimers.delete(key);
+          if (!isMemberOnline(code, memberName)) {
+            io.to(code).emit('room:member_event', { type: 'left', memberName, timestamp: Date.now() });
+          }
+        }, 2000);
+        pendingLeaveTimers.set(key, timer);
+      }
     }
     if (socket.data.collabChannel) {
       socket.to(socket.data.collabChannel).emit('collab:cursor_leave', { socketId: socket.id });

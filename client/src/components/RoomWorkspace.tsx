@@ -285,9 +285,15 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
         }
       }
     };
+    const onMemberEvent = ({ type, memberName }: { type: 'joined' | 'left'; memberName: string }) => {
+      if (memberName.toLowerCase() === session.memberName.toLowerCase()) return;
+      showToast(type === 'joined' ? `${memberName} joined the room` : `${memberName} left the room`);
+      if (soundEnabledRef.current) playNotificationChime();
+    };
 
     socket.on('connect', joinRoom);
     socket.on('room:presence', onPresence);
+    socket.on('room:member_event', onMemberEvent);
     socket.on('members:updated', onMembersUpdated);
     socket.on('room:settings', onSettings);
     socket.on('folder:created', onFolderCreated);
@@ -303,6 +309,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
       mounted = false;
       socket.off('connect', joinRoom);
       socket.off('room:presence', onPresence);
+      socket.off('room:member_event', onMemberEvent);
       socket.off('members:updated', onMembersUpdated);
       socket.off('room:settings', onSettings);
       socket.off('folder:created', onFolderCreated);
@@ -521,7 +528,15 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
             <Layers size={20} color="var(--accent)" />
             <span>CollabRoom</span>
           </div>
-          <button type="button" className="btn btn-sm" onClick={onLeave} title="Leave room">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              getSocket().emit('room:leave', { roomCode: session.code, memberName: session.memberName });
+              onLeave();
+            }}
+            title="Leave room"
+          >
             <LogOut size={14} />
           </button>
         </div>
