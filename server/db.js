@@ -155,8 +155,8 @@ export function parseItemRow(row) {
     tags,
     reactions,
     exif,
-    url: row.storage_provider === 's3' && row.file_path.startsWith('http')
-      ? row.file_path
+    url: row.storage_provider === 's3'
+      ? `/api/s3-file/${row.id}`
       : `/uploads/${row.file_path}`,
     thumbUrl: row.thumb_path ? `/uploads/${row.thumb_path}` : null,
   };

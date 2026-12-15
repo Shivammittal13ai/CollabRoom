@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 
 const cloudConfig = {
   endpoint: process.env.S3_ENDPOINT || '',
@@ -66,13 +66,37 @@ export async function uploadToCloudIfEnabled(roomStorageMode, localFullPath, rel
   return { provider: 's3', filePath: `${base}/${relKey}` };
 }
 
+export async function getFromCloud(filePathOrUrl) {
+  const client = createS3Client();
+  if (!client) throw new Error('S3/R2 is not configured');
+
+  let key = filePathOrUrl;
+  if (filePathOrUrl.startsWith('http')) {
+    const u = new URL(filePathOrUrl);
+    // Extract `<roomCode>/<filename>` from the end of the URL path
+    const parts = u.pathname.split('/').filter(Boolean);
+    key = parts.slice(-2).join('/');
+  }
+
+  const resp = await client.send(
+    new GetObjectCommand({
+      Bucket: cloudConfig.bucket,
+      Key: key,
+    })
+  );
+  return resp;
+}
+
 export async function deleteFromStorage(uploadsRoot, storageProvider, filePath) {
   if (storageProvider === 's3') {
     const client = createS3Client();
     if (!client) return;
     try {
-      const url = new URL(filePath);
-      const key = url.pathname.replace(/^\/+/, '');
+      let key = filePath;
+      if (filePath.startsWith('http')) {
+        const url = new URL(filePath);
+        key = url.pathname.split('/').filter(Boolean).slice(-2).join('/');
+      }
       await client.send(new DeleteObjectCommand({ Bucket: cloudConfig.bucket, Key: key }));
     } catch {}
     return;

@@ -20,6 +20,7 @@ import {
 import {
   deleteFromStorage,
   getCloudConfigStatus,
+  getFromCloud,
   updateCloudConfig,
   uploadToCloudIfEnabled,
 } from './storage.js';
@@ -45,6 +46,29 @@ app.use('/uploads', express.static(uploadsRoot));
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, uptime: process.uptime() });
+});
+
+// Stream S3 / Supabase / R2 objects directly (works for both public & private buckets, zero CORS issues)
+app.get('/api/s3-file/:itemId', async (req, res) => {
+  try {
+    const item = db.prepare('SELECT * FROM items WHERE id = ?').get(req.params.itemId);
+    if (!item || item.storage_provider !== 's3') {
+      return res.status(404).json({ error: 'Cloud file not found' });
+    }
+    const obj = await getFromCloud(item.file_path);
+    res.setHeader('Content-Type', obj.ContentType || item.mime_type || 'application/octet-stream');
+    res.setHeader('Cache-Control', 'public, max-age=31536000');
+    if (obj.Body && typeof obj.Body.pipe === 'function') {
+      obj.Body.pipe(res);
+    } else if (obj.Body && typeof obj.Body.transformToByteArray === 'function') {
+      const bytes = await obj.Body.transformToByteArray();
+      res.send(Buffer.from(bytes));
+    } else {
+      res.status(500).end('Empty stream');
+    }
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to fetch from S3' });
+  }
 });
 
 const ROLE_RANK = { viewer: 1, editor: 2, admin: 3 };
