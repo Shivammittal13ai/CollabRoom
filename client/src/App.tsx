@@ -5,6 +5,7 @@ import { applyTheme, getSavedTheme, type ThemeId } from './lib/theme';
 import type { SavedSession } from './types';
 
 const STORAGE_KEY = 'picsroom_recent_sessions';
+const ACTIVE_SESSION_KEY = 'picsroom_active_session';
 
 function loadSessions(): SavedSession[] {
   try {
@@ -15,9 +16,29 @@ function loadSessions(): SavedSession[] {
   }
 }
 
+function loadActiveSession(): SavedSession | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const urlCode = params.get('room')?.toUpperCase().trim() || '';
+    const raw = sessionStorage.getItem(ACTIVE_SESSION_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as SavedSession;
+      if (!urlCode || parsed.code.toUpperCase() === urlCode) {
+        return parsed;
+      }
+    }
+    // Also restore from recentSessions if refreshing a URL with ?room=CODE and no invite token
+    if (urlCode && !params.get('invite')) {
+      const recent = loadSessions().find((s) => s.code.toUpperCase() === urlCode);
+      if (recent) return recent;
+    }
+  } catch {}
+  return null;
+}
+
 export function App() {
   const [recentSessions, setRecentSessions] = useState<SavedSession[]>(loadSessions);
-  const [activeSession, setActiveSession] = useState<SavedSession | null>(null);
+  const [activeSession, setActiveSession] = useState<SavedSession | null>(loadActiveSession);
   const [initialCode, setInitialCode] = useState('');
   const [initialInvite, setInitialInvite] = useState('');
   const [theme, setTheme] = useState<ThemeId>(getSavedTheme);
@@ -36,6 +57,9 @@ export function App() {
 
   function handleEnterRoom(session: SavedSession) {
     setActiveSession(session);
+    try {
+      sessionStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(session));
+    } catch {}
     const updated = [
       session,
       ...recentSessions.filter((s) => !(s.code === session.code && s.memberName === session.memberName)),
@@ -50,6 +74,9 @@ export function App() {
 
   function handleLeave() {
     setActiveSession(null);
+    try {
+      sessionStorage.removeItem(ACTIVE_SESSION_KEY);
+    } catch {}
     const url = new URL(window.location.href);
     url.searchParams.delete('room');
     url.searchParams.delete('invite');
