@@ -212,9 +212,16 @@ dialog::backdrop {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 32px 16px;
-  position: relative;
+  justify-content: flex-start;
+  padding: 18px 16px 36px;
+}
+
+.lobby-topbar {
+  width: 100%;
+  max-width: 960px;
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 16px;
 }
 
 .lobby-hero {

@@ -84,7 +84,7 @@ export function Lobby({
 
   return (
     <div className="lobby-wrap">
-      <div style={{ position: 'absolute', top: 18, right: 20 }}>
+      <div className="lobby-topbar">
         <ThemeSwitcher theme={theme} onChange={onChangeTheme} />
       </div>
       <div className="lobby-hero">
