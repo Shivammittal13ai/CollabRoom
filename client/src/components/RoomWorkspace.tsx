@@ -1,0 +1,1044 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import {
+  Activity,
+  Archive,
+  Bell,
+  BellOff,
+  Check,
+  Clock,
+  Copy,
+  CopyCheck,
+  Download,
+  FileText,
+  Film,
+  Folder as FolderIcon,
+  FolderPlus,
+  Image as ImageIcon,
+  Layers,
+  LogOut,
+  Play,
+  Search,
+  Shield,
+  Sparkles,
+  Trash2,
+  UploadCloud,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { api, type AuthContext } from '../lib/api';
+import { enqueueOfflineUpload, getOfflineQueue, removeOfflineUpload } from '../lib/offlineQueue';
+import { getSocket } from '../lib/socket';
+import type { ThemeId } from '../lib/theme';
+import type {
+  ActivityEntry,
+  CloudStatus,
+  Comment,
+  Folder,
+  MediaKind,
+  MemberRole,
+  PresenceMember,
+  Room,
+  RoomItem,
+  RoomMember,
+  SavedSession,
+} from '../types';
+import { AdminModal } from './AdminModal';
+import { MediaCard } from './MediaCard';
+import { MediaEditorModal } from './MediaEditorModal';
+import { Modal } from './Modal';
+import { SlideshowModal } from './SlideshowModal';
+import { ThemeSwitcher } from './ThemeSwitcher';
+
+interface RoomWorkspaceProps {
+  session: SavedSession;
+  theme: ThemeId;
+  onChangeTheme: (theme: ThemeId) => void;
+  onLeave: () => void;
+}
+
+function playNotificationChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.25);
+  } catch {}
+}
+
+export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWorkspaceProps) {
+  const auth: AuthContext = useMemo(
+    () => ({ memberName: session.memberName, passcode: session.passcode }),
+    [session.memberName, session.passcode]
+  );
+
+  const [room, setRoom] = useState<Room | null>(null);
+  const [myRole, setMyRole] = useState<MemberRole>('editor');
+  const [roomMembers, setRoomMembers] = useState<RoomMember[]>([]);
+  const [cloudStatus, setCloudStatus] = useState<CloudStatus | null>(null);
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [items, setItems] = useState<RoomItem[]>([]);
+  const [activities, setActivities] = useState<ActivityEntry[]>([]);
+  const [onlineMembers, setOnlineMembers] = useState<PresenceMember[]>([]);
+  const [selectedFolder, setSelectedFolder] = useState<'all' | 'unfiled' | 'pending' | 'duplicates' | string>('all');
+  const [kindFilter, setKindFilter] = useState<'all' | MediaKind>('all');
+  const [search, setSearch] = useState('');
+  const [activeItemId, setActiveItemId] = useState<string | null>(null);
+  const [incomingComment, setIncomingComment] = useState<Comment | null>(null);
+
+  const [showAdmin, setShowAdmin] = useState(false);
+  const [showSlideshow, setShowSlideshow] = useState(false);
+  const [showActivity, setShowActivity] = useState(false);
+  const [showZipModal, setShowZipModal] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const [offlineCount, setOfflineCount] = useState(0);
+  const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void> } | null>(null);
+
+  const [newFolderName, setNewFolderName] = useState('');
+  const [showNewFolder, setShowNewFolder] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [error, setError] = useState('');
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 3500);
+  }, []);
+
+  // PWA install prompt listener
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as unknown as { prompt: () => Promise<void> });
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+  }, []);
+
+  // Sync offline queue when online
+  const syncOfflineQueue = useCallback(async () => {
+    const queued = await getOfflineQueue(session.code).catch(() => []);
+    setOfflineCount(queued.length);
+    if (!navigator.onLine || queued.length === 0) return;
+
+    for (const q of queued) {
+      try {
+        const file = new File([q.blob], q.fileName, { type: q.mimeType });
+        await api.uploadFiles(session.code, [file], q.folderId, auth);
+        await removeOfflineUpload(q.id);
+      } catch {
+        break;
+      }
+    }
+    const remaining = await getOfflineQueue(session.code).catch(() => []);
+    setOfflineCount(remaining.length);
+    if (remaining.length < queued.length) {
+      showToast(`Synced ${queued.length - remaining.length} offline upload(s)!`);
+    }
+  }, [session.code, auth, showToast]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      syncOfflineQueue();
+    };
+    const handleOffline = () => setIsOnline(false);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    syncOfflineQueue();
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [syncOfflineQueue]);
+
+  const myRoleRef = useRef<MemberRole>(myRole);
+  myRoleRef.current = myRole;
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  soundEnabledRef.current = soundEnabled;
+
+  useEffect(() => {
+    let mounted = true;
+    api
+      .getRoomState(session.code, auth)
+      .then((data) => {
+        if (!mounted) return;
+        setRoom(data.room);
+        setMyRole(data.myRole);
+        setRoomMembers(data.members);
+        setFolders(data.folders);
+        setItems(data.items);
+        setActivities(data.activities || []);
+        setCloudStatus(data.cloudStatus || null);
+      })
+      .catch((err) => {
+        if (mounted) setError(err instanceof Error ? err.message : 'Failed to load room');
+      });
+
+    const socket = getSocket();
+    const joinRoom = () => {
+      socket.emit('room:join', { roomCode: session.code, memberName: session.memberName });
+    };
+    joinRoom();
+
+    const onPresence = (list: PresenceMember[]) => setOnlineMembers(list);
+    const onMembersUpdated = (list: RoomMember[]) => {
+      setRoomMembers(list);
+      const me = list.find((m) => m.member_name.toLowerCase() === session.memberName.toLowerCase());
+      if (me) setMyRole(me.role);
+    };
+    const onSettings = (settings: {
+      requireApproval: boolean;
+      defaultRole: 'editor' | 'viewer';
+      storageMode: 'local' | 's3';
+      cloudStatus: CloudStatus;
+    }) => {
+      setRoom((prev) => (prev ? { ...prev, ...settings } : prev));
+      if (settings.cloudStatus) setCloudStatus(settings.cloudStatus);
+    };
+    const onFolderCreated = (f: Folder) =>
+      setFolders((prev) => (prev.some((x) => x.id === f.id) ? prev : [...prev, f]));
+    const onFolderDeleted = ({ id }: { id: string }) => {
+      setFolders((prev) => prev.filter((x) => x.id !== id));
+      setItems((prev) => prev.map((it) => (it.folder_id === id ? { ...it, folder_id: null } : it)));
+      setSelectedFolder((curr) => (curr === id ? 'all' : curr));
+    };
+    const onItemsAdded = (added: RoomItem[]) => {
+      setItems((prev) => {
+        const ids = new Set(prev.map((x) => x.id));
+        const fresh = added.filter((x) => {
+          if (ids.has(x.id)) return false;
+          if (x.status === 'approved') return true;
+          if (x.uploaded_by.toLowerCase() === session.memberName.toLowerCase()) return true;
+          return myRoleRef.current === 'admin';
+        });
+        return [...fresh, ...prev];
+      });
+    };
+    const onItemUpdated = (updated: RoomItem) => {
+      setItems((prev) => {
+        const exists = prev.some((x) => x.id === updated.id);
+        if (!exists && updated.status === 'approved') return [updated, ...prev];
+        return prev.map((x) => (x.id === updated.id ? updated : x));
+      });
+    };
+    const onItemDeleted = ({ id }: { id: string }) => {
+      setItems((prev) => prev.filter((x) => x.id !== id));
+      setActiveItemId((curr) => (curr === id ? null : curr));
+    };
+    const onCommentAdded = (comment: Comment) => setIncomingComment(comment);
+    const onActivityAdded = (entry: ActivityEntry) => {
+      setActivities((prev) => [entry, ...prev].slice(0, 60));
+      if (entry.actor.toLowerCase() !== session.memberName.toLowerCase()) {
+        showToast(`${entry.actor} ${entry.action.replace(/_/g, ' ')} ${entry.target_title}`);
+        if (soundEnabledRef.current) playNotificationChime();
+      }
+    };
+
+    socket.on('connect', joinRoom);
+    socket.on('room:presence', onPresence);
+    socket.on('members:updated', onMembersUpdated);
+    socket.on('room:settings', onSettings);
+    socket.on('folder:created', onFolderCreated);
+    socket.on('folder:deleted', onFolderDeleted);
+    socket.on('items:added', onItemsAdded);
+    socket.on('item:updated', onItemUpdated);
+    socket.on('item:deleted', onItemDeleted);
+    socket.on('comment:added', onCommentAdded);
+    socket.on('activity:added', onActivityAdded);
+
+    return () => {
+      mounted = false;
+      socket.off('connect', joinRoom);
+      socket.off('room:presence', onPresence);
+      socket.off('members:updated', onMembersUpdated);
+      socket.off('room:settings', onSettings);
+      socket.off('folder:created', onFolderCreated);
+      socket.off('folder:deleted', onFolderDeleted);
+      socket.off('items:added', onItemsAdded);
+      socket.off('item:updated', onItemUpdated);
+      socket.off('item:deleted', onItemDeleted);
+      socket.off('comment:added', onCommentAdded);
+      socket.off('activity:added', onActivityAdded);
+    };
+  }, [session.code, session.memberName, auth, showToast]);
+
+  const pendingItems = useMemo(() => items.filter((i) => i.status === 'pending'), [items]);
+  const duplicateItems = useMemo(() => items.filter((i) => Boolean(i.duplicate_of)), [items]);
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items.filter((item) => {
+      if (selectedFolder === 'pending') {
+        if (item.status !== 'pending') return false;
+      } else if (selectedFolder === 'duplicates') {
+        if (!item.duplicate_of) return false;
+      } else {
+        if (item.status === 'pending' && selectedFolder !== 'all') return false;
+        if (selectedFolder === 'unfiled' && item.folder_id !== null) return false;
+        if (
+          selectedFolder !== 'all' &&
+          selectedFolder !== 'unfiled' &&
+          item.folder_id !== selectedFolder
+        ) {
+          return false;
+        }
+      }
+      if (kindFilter !== 'all' && item.kind !== kindFilter) return false;
+      if (q) {
+        const exifText = Object.values(item.exif || {}).join(' ');
+        const hay = `${item.title} ${item.caption} ${item.uploaded_by} ${item.tags.join(' ')} ${exifText}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [items, selectedFolder, kindFilter, search]);
+
+  const activeItem = useMemo(
+    () => items.find((i) => i.id === activeItemId) || null,
+    [items, activeItemId]
+  );
+
+  const canEdit = myRole === 'admin' || myRole === 'editor';
+
+  async function handleUploadFiles(fileList: FileList | File[]) {
+    if (!canEdit) return;
+    const files = Array.from(fileList);
+    if (!files.length) return;
+
+    const targetFolder =
+      selectedFolder !== 'all' &&
+      selectedFolder !== 'unfiled' &&
+      selectedFolder !== 'pending' &&
+      selectedFolder !== 'duplicates'
+        ? selectedFolder
+        : null;
+
+    if (!navigator.onLine) {
+      for (const f of files) {
+        await enqueueOfflineUpload({
+          roomCode: session.code,
+          folderId: targetFolder,
+          memberName: session.memberName,
+          passcode: session.passcode,
+          fileName: f.name,
+          mimeType: f.type,
+          blob: f,
+        });
+      }
+      const q = await getOfflineQueue(session.code);
+      setOfflineCount(q.length);
+      showToast(`Offline: queued ${files.length} file(s) to sync when back online.`);
+      return;
+    }
+
+    setUploading(true);
+    setError('');
+    try {
+      await api.uploadFiles(session.code, files, targetFolder, auth);
+    } catch (err) {
+      // Queue on network failure
+      if (!navigator.onLine) {
+        for (const f of files) {
+          await enqueueOfflineUpload({
+            roomCode: session.code,
+            folderId: targetFolder,
+            memberName: session.memberName,
+            passcode: session.passcode,
+            fileName: f.name,
+            mimeType: f.type,
+            blob: f,
+          });
+        }
+        const q = await getOfflineQueue(session.code);
+        setOfflineCount(q.length);
+      } else {
+        setError(err instanceof Error ? err.message : 'Upload failed');
+      }
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  function handleDrop(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    setDragging(false);
+    if (canEdit && e.dataTransfer.files?.length) {
+      handleUploadFiles(e.dataTransfer.files);
+    }
+  }
+
+  async function handleCreateFolder() {
+    if (!newFolderName.trim()) return;
+    try {
+      const created = await api.createFolder(session.code, newFolderName.trim(), auth);
+      setNewFolderName('');
+      setShowNewFolder(false);
+      setSelectedFolder(created.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create folder');
+    }
+  }
+
+  async function handleDeleteFolder(folderId: string) {
+    if (!confirm('Delete this folder? Items inside will move to Unfiled.')) return;
+    try {
+      await api.deleteFolder(session.code, folderId, auth);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete folder');
+    }
+  }
+
+  async function handleDeleteItem(item: RoomItem) {
+    if (!confirm(`Delete "${item.title}" from the room for everyone?`)) return;
+    try {
+      await api.deleteItem(session.code, item.id, auth);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete item');
+    }
+  }
+
+  async function handleCleanDuplicates() {
+    if (!confirm(`Remove ${duplicateItems.length} duplicate/similar item(s) from the room?`)) return;
+    const res = await api.cleanDuplicates(session.code, auth);
+    showToast(`Cleaned ${res.removed} duplicate(s).`);
+    setSelectedFolder('all');
+  }
+
+  function copyInviteLink() {
+    const url = `${window.location.origin}/?room=${session.code}`;
+    navigator.clipboard.writeText(url);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2000);
+  }
+
+  function toggleSelectItem(item: RoomItem) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(item.id)) next.delete(item.id);
+      else next.add(item.id);
+      return next;
+    });
+  }
+
+  function selectAllVisible() {
+    const approvedIds = filteredItems.filter((i) => i.status === 'approved').map((i) => i.id);
+    setSelectedIds(new Set(approvedIds));
+  }
+
+  function clearSelection() {
+    setSelectedIds(new Set());
+  }
+
+  const allApprovedCount = items.filter((i) => i.status === 'approved').length;
+  const folderApprovedCount = filteredItems.filter((i) => i.status === 'approved').length;
+
+  const zipAllUrl = api.getZipDownloadUrl(session.code, 'all', session.passcode);
+  const zipFolderUrl = api.getZipDownloadUrl(
+    session.code,
+    selectedFolder === 'pending' || selectedFolder === 'duplicates' ? 'all' : selectedFolder,
+    session.passcode
+  );
+  const zipSelectedUrl = api.getZipDownloadUrl(
+    session.code,
+    'all',
+    session.passcode,
+    Array.from(selectedIds)
+  );
+
+  return (
+    <div className="workspace">
+      <aside className="sidebar">
+        <div className="brand-row">
+          <div className="brand-title">
+            <Layers size={20} color="var(--accent)" />
+            <span>PicsRoom</span>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={onLeave} title="Leave room">
+            <LogOut size={14} />
+          </button>
+        </div>
+
+        <div style={{ padding: '0 8px', fontSize: '0.78rem', color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span>
+            <strong>{session.memberName}</strong> ·{' '}
+            <span className="tag-chip" style={{ textTransform: 'capitalize' }}>
+              {myRole}
+            </span>
+          </span>
+          {installPrompt && (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+              onClick={() => installPrompt.prompt()}
+            >
+              <Download size={12} /> Install
+            </button>
+          )}
+        </div>
+
+        <div>
+          <div className="sidebar-section-title">Library</div>
+          <div className="nav-list">
+            <button
+              type="button"
+              className={`nav-item ${selectedFolder === 'all' ? 'active' : ''}`}
+              onClick={() => setSelectedFolder('all')}
+            >
+              <span className="nav-item-left">
+                <Layers size={15} />
+                <span>All Items</span>
+              </span>
+              <span className="count-pill">{items.length}</span>
+            </button>
+            <button
+              type="button"
+              className={`nav-item ${selectedFolder === 'unfiled' ? 'active' : ''}`}
+              onClick={() => setSelectedFolder('unfiled')}
+            >
+              <span className="nav-item-left">
+                <FolderIcon size={15} />
+                <span>Unfiled</span>
+              </span>
+              <span className="count-pill">
+                {items.filter((i) => !i.folder_id && i.status === 'approved').length}
+              </span>
+            </button>
+            {pendingItems.length > 0 && (
+              <button
+                type="button"
+                className={`nav-item ${selectedFolder === 'pending' ? 'active' : ''}`}
+                onClick={() => setSelectedFolder('pending')}
+              >
+                <span className="nav-item-left">
+                  <Clock size={15} color="#fde047" />
+                  <span>Moderation Queue</span>
+                </span>
+                <span className="count-pill" style={{ color: '#fde047' }}>
+                  {pendingItems.length}
+                </span>
+              </button>
+            )}
+            {duplicateItems.length > 0 && (
+              <button
+                type="button"
+                className={`nav-item ${selectedFolder === 'duplicates' ? 'active' : ''}`}
+                onClick={() => setSelectedFolder('duplicates')}
+              >
+                <span className="nav-item-left">
+                  <CopyCheck size={15} color="#fdba74" />
+                  <span>Similar / Duplicates</span>
+                </span>
+                <span className="count-pill" style={{ color: '#fdba74' }}>
+                  {duplicateItems.length}
+                </span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div>
+          <div className="sidebar-section-title">
+            <span>Folders / Albums</span>
+            {canEdit && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ padding: '3px 7px' }}
+                onClick={() => setShowNewFolder((v) => !v)}
+                title="New Folder"
+              >
+                <FolderPlus size={13} />
+              </button>
+            )}
+          </div>
+
+          {showNewFolder && canEdit && (
+            <div style={{ display: 'flex', gap: 6, marginBottom: 8, padding: '0 4px' }}>
+              <input
+                className="input"
+                placeholder="Folder name..."
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleCreateFolder()}
+              />
+              <button type="button" className="btn btn-primary btn-sm" onClick={handleCreateFolder}>
+                Add
+              </button>
+            </div>
+          )}
+
+          <div className="nav-list">
+            {folders.map((folder) => (
+              <div key={folder.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <button
+                  type="button"
+                  className={`nav-item ${selectedFolder === folder.id ? 'active' : ''}`}
+                  onClick={() => setSelectedFolder(folder.id)}
+                >
+                  <span className="nav-item-left">
+                    <FolderIcon size={15} />
+                    <span>{folder.name}</span>
+                  </span>
+                  <span className="count-pill">
+                    {items.filter((i) => i.folder_id === folder.id && i.status === 'approved').length}
+                  </span>
+                </button>
+                {myRole === 'admin' && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ padding: '6px', border: 'none', background: 'transparent', color: 'var(--text-muted)' }}
+                    onClick={() => handleDeleteFolder(folder.id)}
+                    title="Delete folder"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </aside>
+
+      <main className="main-area">
+        <header className="topbar">
+          <div className="room-meta">
+            <h2 style={{ margin: 0, fontSize: '1.15rem' }}>{room?.name || session.name}</h2>
+            <span className="room-code-pill">
+              Code: {session.code}
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(session.code);
+                  setCopiedCode(true);
+                  setTimeout(() => setCopiedCode(false), 2000);
+                }}
+                title="Copy room code"
+                aria-label="Copy room code"
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  padding: 2,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  color: copiedCode ? 'var(--success)' : 'var(--text-muted)',
+                }}
+              >
+                {copiedCode ? <Check size={13} /> : <Copy size={13} />}
+              </button>
+            </span>
+            <button type="button" className="btn btn-sm" onClick={copyInviteLink}>
+              {copiedLink ? <Check size={14} color="var(--success)" /> : <Copy size={14} />}
+              {copiedLink ? 'Invite Copied!' : 'Copy Invite'}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => setShowActivity(true)}>
+              <Activity size={14} /> Activity ({activities.length})
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setSoundEnabled((s) => !s)}
+              title={soundEnabled ? 'Mute notification chime' : 'Unmute notification chime'}
+            >
+              {soundEnabled ? <Bell size={14} /> : <BellOff size={14} />}
+            </button>
+            {myRole === 'admin' && (
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => setShowAdmin(true)}>
+                <Shield size={14} /> Admin
+              </button>
+            )}
+            <ThemeSwitcher theme={theme} onChange={onChangeTheme} />
+          </div>
+
+          <div className="presence-row">
+            {onlineMembers.map((m) => (
+              <span key={m.id} className="member-chip">
+                <span className="online-dot" />
+                {m.name}
+                {m.name === session.memberName ? ' (you)' : ''}
+              </span>
+            ))}
+          </div>
+        </header>
+
+        <div className="content-body">
+          {(!isOnline || offlineCount > 0) && (
+            <div
+              className="editor-controls"
+              style={{
+                justifyContent: 'space-between',
+                borderColor: 'rgba(234, 179, 8, 0.5)',
+                background: 'rgba(234, 179, 8, 0.1)',
+              }}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.86rem', color: '#fde047' }}>
+                <WifiOff size={16} />
+                {!isOnline
+                  ? `You are offline. ${offlineCount} upload(s) queued locally.`
+                  : `${offlineCount} queued offline upload(s) ready to sync.`}
+              </span>
+              {isOnline && offlineCount > 0 && (
+                <button type="button" className="btn btn-sm btn-primary" onClick={syncOfflineQueue}>
+                  Sync Now
+                </button>
+              )}
+            </div>
+          )}
+
+          {selectedFolder === 'duplicates' && duplicateItems.length > 0 && canEdit && (
+            <div className="editor-controls" style={{ justifyContent: 'space-between' }}>
+              <span style={{ fontSize: '0.86rem' }}>
+                Found <strong>{duplicateItems.length}</strong> duplicate or visually similar photo(s).
+              </span>
+              <button type="button" className="btn btn-sm btn-danger" onClick={handleCleanDuplicates}>
+                <Trash2 size={14} /> Clean All Duplicates
+              </button>
+            </div>
+          )}
+
+          {error && <div className="error-banner">{error}</div>}
+
+          {canEdit && (
+            <div
+              className={`dropzone ${dragging ? 'dragging' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={handleDrop}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                hidden
+                onChange={(e) => e.target.files && handleUploadFiles(e.target.files)}
+              />
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                <UploadCloud size={28} color="var(--accent)" />
+                <div style={{ fontWeight: 600 }}>
+                  {uploading
+                    ? 'Uploading, auto-tagging & checking duplicates...'
+                    : 'Drag & drop pics, videos, or any files here'}
+                </div>
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Sparkles size={13} color="var(--accent)" />
+                  Auto-tagged, EXIF-indexed, duplicate-checked &amp; offline-ready
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  Choose Local Files
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="toolbar">
+            <div className="search-box">
+              <Search size={15} />
+              <input
+                className="input"
+                placeholder="Smart search: tags, camera, date, name, uploader..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {(
+                [
+                  { id: 'all', label: 'All', icon: Layers },
+                  { id: 'image', label: 'Photos', icon: ImageIcon },
+                  { id: 'video', label: 'Videos', icon: Film },
+                  { id: 'file', label: 'Files', icon: FileText },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`btn btn-sm ${kindFilter === id ? 'btn-primary' : ''}`}
+                  onClick={() => setKindFilter(id)}
+                >
+                  <Icon size={14} /> {label}
+                </button>
+              ))}
+
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={filteredItems.filter((i) => i.kind !== 'file').length === 0}
+                onClick={() => setShowSlideshow(true)}
+              >
+                <Play size={14} /> Slideshow
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={allApprovedCount === 0}
+                onClick={() => setShowZipModal(true)}
+                title="Download ZIP options"
+              >
+                <Archive size={14} /> Download ZIP{selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}
+              </button>
+            </div>
+          </div>
+
+          {selectedIds.size > 0 && (
+            <div className="editor-controls" style={{ justifyContent: 'space-between' }}>
+              <span style={{ fontSize: '0.86rem' }}>
+                <strong>{selectedIds.size}</strong> item(s) selected
+              </span>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" className="btn btn-sm" onClick={selectAllVisible}>
+                  Select All in View
+                </button>
+                <button type="button" className="btn btn-sm" onClick={clearSelection}>
+                  Clear
+                </button>
+                <a
+                  href={zipSelectedUrl}
+                  className="btn btn-sm btn-primary"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <Archive size={14} /> Download Selected ZIP
+                </a>
+              </div>
+            </div>
+          )}
+
+          {filteredItems.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '48px 16px', color: 'var(--text-muted)' }}>
+              No items match this view yet.
+            </div>
+          ) : (
+            <div className="media-grid">
+              {filteredItems.map((item) => (
+                <MediaCard
+                  key={item.id}
+                  item={item}
+                  myRole={myRole}
+                  memberName={session.memberName}
+                  selected={selectedIds.has(item.id)}
+                  onToggleSelect={toggleSelectItem}
+                  onOpen={(it) => setActiveItemId(it.id)}
+                  onDelete={handleDeleteItem}
+                  onApprove={(it) => api.approveItem(session.code, it.id, auth)}
+                  onReject={(it) => api.rejectItem(session.code, it.id, auth)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </main>
+
+      {toast && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: 20,
+            right: 20,
+            zIndex: 50,
+            background: 'var(--bg-elevated)',
+            border: '1px solid var(--accent)',
+            padding: '10px 14px',
+            borderRadius: 12,
+            boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
+            fontSize: '0.85rem',
+          }}
+        >
+          {toast}
+        </div>
+      )}
+
+      <MediaEditorModal
+        item={activeItem}
+        folders={folders}
+        roomCode={session.code}
+        myRole={myRole}
+        auth={auth}
+        onClose={() => setActiveItemId(null)}
+        incomingComment={incomingComment}
+      />
+
+      {room && myRole === 'admin' && (
+        <AdminModal
+          open={showAdmin}
+          onClose={() => setShowAdmin(false)}
+          room={room}
+          members={roomMembers}
+          cloudStatus={cloudStatus}
+          auth={auth}
+          onSettingsUpdated={(s) => {
+            setRoom((prev) => (prev ? { ...prev, ...s } : prev));
+            setCloudStatus(s.cloudStatus);
+          }}
+          onMembersUpdated={setRoomMembers}
+        />
+      )}
+
+      <SlideshowModal
+        open={showSlideshow}
+        items={filteredItems}
+        onClose={() => setShowSlideshow(false)}
+      />
+
+      <Modal open={showActivity} onClose={() => setShowActivity(false)} labelledBy="activity-title">
+        <div className="modal-shell">
+          <div className="modal-header">
+            <h1 id="activity-title" style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Activity size={18} color="var(--accent)" /> Room Activity Feed
+            </h1>
+            <button type="button" className="btn btn-sm" onClick={() => setShowActivity(false)} aria-label="Close">
+              <X size={16} />
+            </button>
+          </div>
+          <div style={{ padding: 20, overflowY: 'auto', maxHeight: '70vh', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {activities.length === 0 && (
+              <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>No activity yet.</div>
+            )}
+            {activities.map((a) => (
+              <div
+                key={a.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  padding: '9px 12px',
+                  borderRadius: 10,
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border)',
+                  fontSize: '0.84rem',
+                }}
+              >
+                <div>
+                  <strong style={{ color: '#c7d2fe' }}>{a.actor}</strong>{' '}
+                  <span>{a.action.replace(/_/g, ' ')}</span>{' '}
+                  {a.target_title && <strong>{a.target_title}</strong>}
+                  {a.details && <span style={{ color: 'var(--text-muted)' }}> — {a.details}</span>}
+                </div>
+                <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                  {new Date(a.created_at).toLocaleTimeString()}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Modal>
+      <Modal open={showZipModal} onClose={() => setShowZipModal(false)} labelledBy="zip-modal-title">
+        <div className="modal-shell">
+          <div className="modal-header">
+            <h1 id="zip-modal-title" style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Archive size={18} color="var(--accent)" /> Download ZIP Options
+            </h1>
+            <button type="button" className="btn btn-sm" onClick={() => setShowZipModal(false)} aria-label="Close">
+              <X size={16} />
+            </button>
+          </div>
+          <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <a
+              href={zipAllUrl}
+              onClick={() => setShowZipModal(false)}
+              className="btn"
+              style={{ justifyContent: 'space-between', textDecoration: 'none', padding: '14px 16px' }}
+            >
+              <span>
+                <strong>All Items in Room</strong>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                  Download every approved photo, video, and file
+                </div>
+              </span>
+              <span className="count-pill">{allApprovedCount} files</span>
+            </a>
+
+            <a
+              href={zipFolderUrl}
+              onClick={() => setShowZipModal(false)}
+              className="btn"
+              style={{ justifyContent: 'space-between', textDecoration: 'none', padding: '14px 16px' }}
+            >
+              <span>
+                <strong>Current Folder / View</strong>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                  Download items in the currently selected folder
+                </div>
+              </span>
+              <span className="count-pill">{folderApprovedCount} files</span>
+            </a>
+
+            {selectedIds.size > 0 ? (
+              <a
+                href={zipSelectedUrl}
+                onClick={() => setShowZipModal(false)}
+                className="btn btn-primary"
+                style={{ justifyContent: 'space-between', textDecoration: 'none', padding: '14px 16px' }}
+              >
+                <span>
+                  <strong>Selected Items Only</strong>
+                  <div style={{ fontSize: '0.78rem', opacity: 0.9 }}>
+                    Download only the items you checked
+                  </div>
+                </span>
+                <span className="count-pill" style={{ background: 'rgba(255,255,255,0.2)', color: '#fff' }}>
+                  {selectedIds.size} selected
+                </span>
+              </a>
+            ) : (
+              <div
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: 10,
+                  background: 'var(--bg-card)',
+                  border: '1px dashed var(--border-strong)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  fontSize: '0.84rem',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <span>Want to download specific items? Use the checkbox on any card or select all in view.</span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    selectAllVisible();
+                    setShowZipModal(false);
+                  }}
+                >
+                  Select All
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}

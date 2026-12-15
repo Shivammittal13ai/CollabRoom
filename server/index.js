@@ -1,0 +1,948 @@
+import express from 'express';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import cors from 'cors';
+import multer from 'multer';
+import archiver from 'archiver';
+import ffmpegPath from 'ffmpeg-static';
+import { Server } from 'socket.io';
+import { db, parseItemRow } from './db.js';
+import {
+  analyzeImageSmart,
+  computeFileSha256,
+  extractExifMetadata,
+  hammingDistance,
+} from './smart.js';
+import {
+  deleteFromStorage,
+  getCloudConfigStatus,
+  updateCloudConfig,
+  uploadToCloudIfEnabled,
+} from './storage.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const envPath = path.join(__dirname, '.env');
+if (fs.existsSync(envPath) && typeof process.loadEnvFile === 'function') {
+  process.loadEnvFile(envPath);
+}
+const uploadsRoot = path.join(__dirname, 'uploads');
+fs.mkdirSync(uploadsRoot, { recursive: true });
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, {
+  cors: { origin: '*', methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] },
+  maxHttpBufferSize: 50 * 1024 * 1024,
+});
+
+app.use(cors());
+app.use(express.json({ limit: '10mb' }));
+app.use('/uploads', express.static(uploadsRoot));
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, uptime: process.uptime() });
+});
+
+const ROLE_RANK = { viewer: 1, editor: 2, admin: 3 };
+
+function logActivity(roomCode, actor, action, targetTitle = '', details = '') {
+  const entry = {
+    id: crypto.randomUUID(),
+    room_code: roomCode,
+    actor: (actor || 'Member').trim(),
+    action,
+    target_title: targetTitle,
+    details,
+    created_at: Date.now(),
+  };
+  db.prepare(
+    'INSERT INTO activities (id, room_code, actor, action, target_title, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(entry.id, entry.room_code, entry.actor, entry.action, entry.target_title, entry.details, entry.created_at);
+  io.to(roomCode).emit('activity:added', entry);
+  return entry;
+}
+
+function hashPasscode(passcode) {
+  if (!passcode || !passcode.trim()) return null;
+  return crypto.createHash('sha256').update(passcode.trim()).digest('hex');
+}
+
+function generateRoomCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let part1 = '';
+  let part2 = '';
+  for (let i = 0; i < 4; i++) {
+    part1 += chars[crypto.randomInt(chars.length)];
+    part2 += chars[crypto.randomInt(chars.length)];
+  }
+  return `${part1}-${part2}`;
+}
+
+function classifyMime(mime = '', filename = '') {
+  if (mime.startsWith('image/')) return 'image';
+  if (mime.startsWith('video/')) return 'video';
+  const ext = path.extname(filename).toLowerCase();
+  if (['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.avif'].includes(ext)) return 'image';
+  if (['.mp4', '.webm', '.mov', '.mkv', '.avi', '.m4v'].includes(ext)) return 'video';
+  return 'file';
+}
+
+function runFfmpeg(args) {
+  return new Promise((resolve, reject) => {
+    if (!ffmpegPath) return reject(new Error('ffmpeg binary not available'));
+    const proc = spawn(ffmpegPath, args, { windowsHide: true });
+    let stderr = '';
+    proc.stderr.on('data', (d) => { stderr += d.toString(); });
+    proc.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`ffmpeg exited with code ${code}: ${stderr.slice(-400)}`));
+    });
+    proc.on('error', reject);
+  });
+}
+
+async function tryGenerateVideoThumbnail(roomCode, videoRelPath) {
+  try {
+    const inputFull = path.join(uploadsRoot, videoRelPath);
+    const thumbFilename = `thumb-${Date.now()}-${crypto.randomUUID().slice(0, 6)}.jpg`;
+    const thumbRel = `${roomCode}/${thumbFilename}`;
+    const thumbFull = path.join(uploadsRoot, thumbRel);
+    await runFfmpeg(['-y', '-ss', '0.5', '-i', inputFull, '-vframes', '1', '-q:v', '5', thumbFull]);
+    if (fs.existsSync(thumbFull)) return thumbRel;
+  } catch {}
+  return null;
+}
+
+function getMemberRole(roomCode, memberName, room) {
+  if (!memberName) return 'viewer';
+  if (room && room.created_by.toLowerCase() === memberName.trim().toLowerCase()) return 'admin';
+  const row = db
+    .prepare('SELECT role FROM room_members WHERE room_code = ? AND lower(member_name) = lower(?)')
+    .get(roomCode, memberName.trim());
+  return row?.role || room?.default_role || 'editor';
+}
+
+function verifyRoomAccess(req, res, next) {
+  const code = (req.params.code || '').toUpperCase().trim();
+  const room = db.prepare('SELECT * FROM rooms WHERE code = ?').get(code);
+  if (!room) return res.status(404).json({ error: 'Room not found' });
+
+  if (room.passcode_hash) {
+    const provided = req.headers['x-room-passcode'] || req.body?.passcode || req.query?.passcode || '';
+    if (hashPasscode(String(provided)) !== room.passcode_hash) {
+      return res.status(403).json({ error: 'Invalid room passcode', requiresPasscode: true });
+    }
+  }
+  const memberName = String(
+    req.headers['x-member-name'] || req.body?.memberName || req.body?.updatedBy || req.body?.uploadedBy || ''
+  ).trim();
+  req.room = room;
+  req.memberName = memberName;
+  req.memberRole = getMemberRole(code, memberName, room);
+  next();
+}
+
+function requireRole(minRole) {
+  return (req, res, next) => {
+    if ((ROLE_RANK[req.memberRole] || 0) < (ROLE_RANK[minRole] || 0)) {
+      return res.status(403).json({
+        error: `Permission denied. Requires "${minRole}" role (you are "${req.memberRole}").`,
+      });
+    }
+    next();
+  };
+}
+
+const storage = multer.diskStorage({
+  destination(req, _file, cb) {
+    const code = (req.params.code || 'misc').toUpperCase().trim();
+    const dir = path.join(uploadsRoot, code);
+    fs.mkdirSync(dir, { recursive: true });
+    cb(null, dir);
+  },
+  filename(_req, file, cb) {
+    const ext = path.extname(file.originalname) || '';
+    const safeName = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}${ext}`;
+    cb(null, safeName);
+  },
+});
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 250 * 1024 * 1024 },
+});
+
+// Room creation
+app.post('/api/rooms', (req, res) => {
+  const { name, createdBy, passcode } = req.body || {};
+  if (!name?.trim() || !createdBy?.trim()) {
+    return res.status(400).json({ error: 'Room name and your display name are required.' });
+  }
+
+  let code = generateRoomCode();
+  while (db.prepare('SELECT 1 FROM rooms WHERE code = ?').get(code)) {
+    code = generateRoomCode();
+  }
+
+  const now = Date.now();
+  const passcodeHash = hashPasscode(passcode);
+  const creator = createdBy.trim();
+  db.prepare(
+    'INSERT INTO rooms (code, name, passcode_hash, created_by, require_approval, default_role, storage_mode, created_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?)'
+  ).run(code, name.trim(), passcodeHash, creator, 'editor', 'local', now);
+
+  db.prepare(
+    'INSERT OR REPLACE INTO room_members (room_code, member_name, role, joined_at) VALUES (?, ?, ?, ?)'
+  ).run(code, creator, 'admin', now);
+
+  logActivity(code, creator, 'created_room', name.trim());
+
+  res.status(201).json({
+    code,
+    name: name.trim(),
+    hasPasscode: Boolean(passcodeHash),
+    createdBy: creator,
+    requireApproval: false,
+    defaultRole: 'editor',
+    storageMode: 'local',
+    role: 'admin',
+    createdAt: now,
+  });
+});
+
+// Join / verify room
+app.post('/api/rooms/:code/join', (req, res) => {
+  const code = (req.params.code || '').toUpperCase().trim();
+  const room = db.prepare('SELECT * FROM rooms WHERE code = ?').get(code);
+  if (!room) return res.status(404).json({ error: 'Room not found. Check the room code.' });
+
+  const { passcode, memberName, inviteToken } = req.body || {};
+  const cleanMember = (memberName || 'Member').trim();
+  let assignedRole = null;
+
+  if (inviteToken) {
+    const invite = db
+      .prepare('SELECT * FROM invites WHERE token = ? AND room_code = ?')
+      .get(String(inviteToken).trim(), code);
+    if (!invite) return res.status(403).json({ error: 'Invalid invite token.' });
+    if (invite.expires_at && Date.now() > invite.expires_at) {
+      return res.status(403).json({ error: 'This invite link has expired.' });
+    }
+    if (invite.max_uses && invite.uses >= invite.max_uses) {
+      return res.status(403).json({ error: 'This invite link has reached its maximum uses.' });
+    }
+    db.prepare('UPDATE invites SET uses = uses + 1 WHERE token = ?').run(invite.token);
+    assignedRole = invite.role;
+  } else if (room.passcode_hash) {
+    if (!passcode) return res.status(403).json({ error: 'Passcode required', requiresPasscode: true });
+    if (hashPasscode(String(passcode)) !== room.passcode_hash) {
+      return res.status(403).json({ error: 'Incorrect passcode', requiresPasscode: true });
+    }
+  }
+
+  const existingMember = db
+    .prepare('SELECT * FROM room_members WHERE room_code = ? AND lower(member_name) = lower(?)')
+    .get(code, cleanMember);
+
+  let finalRole = existingMember?.role || assignedRole || room.default_role || 'editor';
+  if (room.created_by.toLowerCase() === cleanMember.toLowerCase()) finalRole = 'admin';
+  else if (assignedRole) finalRole = assignedRole;
+
+  db.prepare(
+    'INSERT OR REPLACE INTO room_members (room_code, member_name, role, joined_at) VALUES (?, ?, ?, ?)'
+  ).run(code, existingMember?.member_name || cleanMember, finalRole, existingMember?.joined_at || Date.now());
+
+  io.to(code).emit('members:updated', db.prepare('SELECT * FROM room_members WHERE room_code = ? ORDER BY joined_at ASC').all(code));
+
+  res.json({
+    code: room.code,
+    name: room.name,
+    hasPasscode: Boolean(room.passcode_hash),
+    createdBy: room.created_by,
+    requireApproval: Boolean(room.require_approval),
+    defaultRole: room.default_role,
+    storageMode: room.storage_mode || 'local',
+    role: finalRole,
+    createdAt: room.created_at,
+  });
+});
+
+// Get full room state
+app.get('/api/rooms/:code', verifyRoomAccess, (req, res) => {
+  const { code, name, passcode_hash, created_by, require_approval, default_role, storage_mode, created_at } = req.room;
+  const folders = db
+    .prepare('SELECT * FROM folders WHERE room_code = ? ORDER BY created_at ASC')
+    .all(code);
+  const allItems = db
+    .prepare('SELECT * FROM items WHERE room_code = ? ORDER BY updated_at DESC')
+    .all(code)
+    .map(parseItemRow);
+
+  const visibleItems = allItems.filter((it) => {
+    if (it.status === 'approved') return true;
+    if (req.memberRole === 'admin') return true;
+    return it.uploaded_by.toLowerCase() === req.memberName.toLowerCase();
+  });
+
+  const members = db
+    .prepare('SELECT * FROM room_members WHERE room_code = ? ORDER BY joined_at ASC')
+    .all(code);
+
+  const activities = db
+    .prepare('SELECT * FROM activities WHERE room_code = ? ORDER BY created_at DESC LIMIT 60')
+    .all(code);
+
+  res.json({
+    room: {
+      code,
+      name,
+      hasPasscode: Boolean(passcode_hash),
+      createdBy: created_by,
+      requireApproval: Boolean(require_approval),
+      defaultRole: default_role,
+      storageMode: storage_mode || 'local',
+      createdAt: created_at,
+    },
+    myRole: req.memberRole,
+    members,
+    folders,
+    items: visibleItems,
+    activities,
+    cloudStatus: getCloudConfigStatus(),
+  });
+});
+
+// Room settings & Cloud Storage config (Admin only)
+app.patch('/api/rooms/:code/settings', verifyRoomAccess, requireRole('admin'), (req, res) => {
+  const { requireApproval, defaultRole, storageMode, cloudConfig } = req.body || {};
+  if (cloudConfig && typeof cloudConfig === 'object') {
+    updateCloudConfig(cloudConfig);
+  }
+  const nextApproval = requireApproval !== undefined ? (requireApproval ? 1 : 0) : req.room.require_approval;
+  const nextDefaultRole = ['editor', 'viewer'].includes(defaultRole) ? defaultRole : req.room.default_role;
+  const nextStorageMode = ['local', 's3'].includes(storageMode) ? storageMode : (req.room.storage_mode || 'local');
+
+  db.prepare('UPDATE rooms SET require_approval = ?, default_role = ?, storage_mode = ? WHERE code = ?').run(
+    nextApproval,
+    nextDefaultRole,
+    nextStorageMode,
+    req.room.code
+  );
+
+  const updated = {
+    requireApproval: Boolean(nextApproval),
+    defaultRole: nextDefaultRole,
+    storageMode: nextStorageMode,
+    cloudStatus: getCloudConfigStatus(),
+  };
+  io.to(req.room.code).emit('room:settings', updated);
+  res.json(updated);
+});
+
+// Update member role (Admin only)
+app.patch('/api/rooms/:code/members/:memberName', verifyRoomAccess, requireRole('admin'), (req, res) => {
+  const target = decodeURIComponent(req.params.memberName);
+  const { role } = req.body || {};
+  if (!['admin', 'editor', 'viewer'].includes(role)) return res.status(400).json({ error: 'Invalid role.' });
+  if (target.toLowerCase() === req.room.created_by.toLowerCase()) {
+    return res.status(400).json({ error: 'Cannot change room creator role.' });
+  }
+
+  db.prepare('UPDATE room_members SET role = ? WHERE room_code = ? AND lower(member_name) = lower(?)')
+    .run(role, req.room.code, target);
+
+  const members = db.prepare('SELECT * FROM room_members WHERE room_code = ? ORDER BY joined_at ASC').all(req.room.code);
+  io.to(req.room.code).emit('members:updated', members);
+  logActivity(req.room.code, req.memberName, 'changed_role', target, `to ${role}`);
+  res.json(members);
+});
+
+// Invites (Admin only)
+app.get('/api/rooms/:code/invites', verifyRoomAccess, requireRole('admin'), (req, res) => {
+  res.json(db.prepare('SELECT * FROM invites WHERE room_code = ? ORDER BY created_at DESC').all(req.room.code));
+});
+
+app.post('/api/rooms/:code/invites', verifyRoomAccess, requireRole('admin'), (req, res) => {
+  const { role = 'editor', expiresInHours = 24, maxUses = null } = req.body || {};
+  if (!['editor', 'viewer'].includes(role)) return res.status(400).json({ error: 'Invite role must be editor or viewer.' });
+  const token = crypto.randomBytes(6).toString('hex').toUpperCase();
+  const now = Date.now();
+  const invite = {
+    token,
+    room_code: req.room.code,
+    role,
+    created_by: req.memberName || req.room.created_by,
+    expires_at: expiresInHours ? now + Number(expiresInHours) * 3600 * 1000 : null,
+    max_uses: maxUses ? Number(maxUses) : null,
+    uses: 0,
+    created_at: now,
+  };
+  db.prepare(
+    'INSERT INTO invites (token, room_code, role, created_by, expires_at, max_uses, uses, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
+  ).run(invite.token, invite.room_code, invite.role, invite.created_by, invite.expires_at, invite.max_uses, invite.created_at);
+  res.status(201).json(invite);
+});
+
+app.delete('/api/rooms/:code/invites/:token', verifyRoomAccess, requireRole('admin'), (req, res) => {
+  db.prepare('DELETE FROM invites WHERE token = ? AND room_code = ?').run(req.params.token, req.room.code);
+  res.json({ deleted: req.params.token });
+});
+
+// Folders
+app.post('/api/rooms/:code/folders', verifyRoomAccess, requireRole('editor'), (req, res) => {
+  const { name, createdBy } = req.body || {};
+  if (!name?.trim()) return res.status(400).json({ error: 'Folder name is required.' });
+  const folder = {
+    id: crypto.randomUUID(),
+    room_code: req.room.code,
+    name: name.trim(),
+    created_by: (createdBy || req.memberName || 'Member').trim(),
+    created_at: Date.now(),
+  };
+  db.prepare('INSERT INTO folders (id, room_code, name, created_by, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(folder.id, folder.room_code, folder.name, folder.created_by, folder.created_at);
+  io.to(req.room.code).emit('folder:created', folder);
+  logActivity(req.room.code, folder.created_by, 'created_folder', folder.name);
+  res.status(201).json(folder);
+});
+
+app.delete('/api/rooms/:code/folders/:folderId', verifyRoomAccess, requireRole('admin'), (req, res) => {
+  const { folderId } = req.params;
+  const existing = db.prepare('SELECT * FROM folders WHERE id = ? AND room_code = ?').get(folderId, req.room.code);
+  if (!existing) return res.status(404).json({ error: 'Folder not found' });
+  db.prepare('UPDATE items SET folder_id = NULL WHERE folder_id = ? AND room_code = ?').run(folderId, req.room.code);
+  db.prepare('DELETE FROM folders WHERE id = ?').run(folderId);
+  io.to(req.room.code).emit('folder:deleted', { id: folderId });
+  logActivity(req.room.code, req.memberName, 'deleted_folder', existing.name);
+  res.json({ deleted: folderId });
+});
+
+// Upload files with EXIF, Smart Auto-Tagging, Duplicate Detection, and Local/S3 Storage
+app.post('/api/rooms/:code/items', verifyRoomAccess, requireRole('editor'), upload.array('files', 30), async (req, res) => {
+  const files = req.files || [];
+  if (!files.length) return res.status(400).json({ error: 'No files uploaded.' });
+
+  const uploadedBy = (req.body.uploadedBy || req.memberName || 'Member').trim();
+  const folderId = req.body.folderId || null;
+  const now = Date.now();
+  const needsApproval = Boolean(req.room.require_approval) && req.memberRole !== 'admin';
+  const status = needsApproval ? 'pending' : 'approved';
+  const existingItems = db
+    .prepare('SELECT id, title, file_hash, phash FROM items WHERE room_code = ?')
+    .all(req.room.code);
+
+  const createdItems = [];
+  const insertStmt = db.prepare(`
+    INSERT INTO items (
+      id, room_code, folder_id, title, original_name, mime_type, kind, size,
+      file_path, thumb_path, storage_provider, file_hash, phash, duplicate_of, exif_json,
+      status, caption, tags, trim_start, trim_end, reactions,
+      uploaded_by, updated_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, 0, '{}', ?, ?, ?, ?)
+  `);
+
+  for (const file of files) {
+    const id = crypto.randomUUID();
+    const kind = classifyMime(file.mimetype, file.originalname);
+    const relPath = `${req.room.code}/${file.filename}`;
+    const fullPath = file.path;
+
+    const fileHash = computeFileSha256(fullPath);
+    let exif = {};
+    let autoTags = [];
+    let phash = null;
+    let thumbPath = null;
+
+    if (kind === 'image') {
+      exif = await extractExifMetadata(fullPath);
+      const smart = await analyzeImageSmart(fullPath, file.originalname, exif);
+      autoTags = smart.tags;
+      phash = smart.phash;
+      exif = smart.exif;
+    } else if (kind === 'video') {
+      thumbPath = await tryGenerateVideoThumbnail(req.room.code, relPath);
+      autoTags = ['video'];
+    } else {
+      autoTags = ['file'];
+    }
+
+    // Duplicate / similar check against existing room items
+    let duplicateOf = null;
+    for (const ex of existingItems) {
+      if (ex.file_hash && ex.file_hash === fileHash) {
+        duplicateOf = ex.id;
+        break;
+      }
+      if (phash && ex.phash && hammingDistance(phash, ex.phash) <= 6) {
+        duplicateOf = ex.id;
+        break;
+      }
+    }
+
+    const stored = await uploadToCloudIfEnabled(req.room.storage_mode, fullPath, relPath, file.mimetype);
+
+    insertStmt.run(
+      id,
+      req.room.code,
+      folderId,
+      file.originalname,
+      file.originalname,
+      file.mimetype || 'application/octet-stream',
+      kind,
+      file.size,
+      stored.filePath,
+      thumbPath,
+      stored.provider,
+      fileHash,
+      phash,
+      duplicateOf,
+      JSON.stringify(exif),
+      status,
+      JSON.stringify(autoTags),
+      uploadedBy,
+      uploadedBy,
+      now,
+      now
+    );
+
+    existingItems.push({ id, title: file.originalname, file_hash: fileHash, phash });
+    const parsed = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(id));
+    createdItems.push(parsed);
+    logActivity(
+      req.room.code,
+      uploadedBy,
+      'uploaded',
+      file.originalname,
+      duplicateOf ? 'Possible duplicate detected' : `${kind} (${autoTags.join(', ')})`
+    );
+  }
+
+  io.to(req.room.code).emit('items:added', createdItems);
+  res.status(201).json(createdItems);
+});
+
+// Clean duplicates (Editor+)
+app.post('/api/rooms/:code/duplicates/clean', verifyRoomAccess, requireRole('editor'), async (req, res) => {
+  const dupes = db
+    .prepare('SELECT * FROM items WHERE room_code = ? AND duplicate_of IS NOT NULL')
+    .all(req.room.code);
+  for (const d of dupes) {
+    db.prepare('DELETE FROM items WHERE id = ?').run(d.id);
+    await deleteFromStorage(uploadsRoot, d.storage_provider, d.file_path);
+    if (d.thumb_path) fs.unlink(path.join(uploadsRoot, d.thumb_path), () => {});
+    io.to(req.room.code).emit('item:deleted', { id: d.id });
+  }
+  if (dupes.length > 0) {
+    logActivity(req.room.code, req.memberName, 'cleaned_duplicates', `${dupes.length} duplicate(s)`);
+  }
+  res.json({ removed: dupes.length });
+});
+
+// Moderation approve / reject (Admin only)
+app.post('/api/rooms/:code/items/:itemId/approve', verifyRoomAccess, requireRole('admin'), (req, res) => {
+  const { itemId } = req.params;
+  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  if (!existing) return res.status(404).json({ error: 'Item not found' });
+
+  db.prepare('UPDATE items SET status = ?, updated_at = ? WHERE id = ?').run('approved', Date.now(), itemId);
+  const updated = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(itemId));
+  io.to(req.room.code).emit('item:updated', updated);
+  logActivity(req.room.code, req.memberName, 'approved', existing.title);
+  res.json(updated);
+});
+
+app.post('/api/rooms/:code/items/:itemId/reject', verifyRoomAccess, requireRole('admin'), async (req, res) => {
+  const { itemId } = req.params;
+  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  if (!existing) return res.status(404).json({ error: 'Item not found' });
+
+  db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+  await deleteFromStorage(uploadsRoot, existing.storage_provider, existing.file_path);
+  if (existing.thumb_path) fs.unlink(path.join(uploadsRoot, existing.thumb_path), () => {});
+  io.to(req.room.code).emit('item:deleted', { id: itemId });
+  logActivity(req.room.code, req.memberName, 'rejected', existing.title);
+  res.json({ deleted: itemId });
+});
+
+// Update item metadata (Editor+)
+app.patch('/api/rooms/:code/items/:itemId', verifyRoomAccess, requireRole('editor'), (req, res) => {
+  const { itemId } = req.params;
+  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  if (!existing) return res.status(404).json({ error: 'Item not found' });
+
+  const { title, caption, tags, folder_id, trim_start, trim_end, updatedBy } = req.body || {};
+  const nextTitle = title !== undefined ? String(title).trim() || existing.title : existing.title;
+  const nextCaption = caption !== undefined ? String(caption) : existing.caption;
+  const nextTags = Array.isArray(tags) ? JSON.stringify(tags) : existing.tags;
+  const nextFolder = folder_id !== undefined ? folder_id || null : existing.folder_id;
+  const nextTrimStart = typeof trim_start === 'number' ? trim_start : existing.trim_start;
+  const nextTrimEnd = typeof trim_end === 'number' ? trim_end : existing.trim_end;
+  const nextUpdater = (updatedBy || req.memberName || 'Member').trim();
+
+  db.prepare(`
+    UPDATE items
+    SET title = ?, caption = ?, tags = ?, folder_id = ?, trim_start = ?, trim_end = ?, updated_by = ?, updated_at = ?
+    WHERE id = ?
+  `).run(nextTitle, nextCaption, nextTags, nextFolder, nextTrimStart, nextTrimEnd, nextUpdater, Date.now(), itemId);
+
+  const updated = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(itemId));
+  io.to(req.room.code).emit('item:updated', updated);
+  logActivity(req.room.code, nextUpdater, 'updated_details', nextTitle);
+  res.json(updated);
+});
+
+function archiveCurrentVersion(existing, editedBy, note) {
+  db.prepare(`
+    INSERT INTO item_versions (id, item_id, room_code, file_path, mime_type, size, edited_by, note, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    crypto.randomUUID(),
+    existing.id,
+    existing.room_code,
+    existing.file_path,
+    existing.mime_type,
+    existing.size,
+    editedBy,
+    note,
+    existing.updated_at || Date.now()
+  );
+}
+
+// Replace edited file + keep version history (Editor+)
+app.put('/api/rooms/:code/items/:itemId/file', verifyRoomAccess, requireRole('editor'), upload.single('file'), (req, res) => {
+  const { itemId } = req.params;
+  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  if (!existing) return res.status(404).json({ error: 'Item not found' });
+  if (!req.file) return res.status(400).json({ error: 'Edited file is required.' });
+
+  const updatedBy = (req.body.updatedBy || req.memberName || 'Member').trim();
+  archiveCurrentVersion(existing, existing.updated_by, 'Previous version');
+
+  const newRelPath = `${req.room.code}/${req.file.filename}`;
+  db.prepare(`
+    UPDATE items
+    SET file_path = ?, mime_type = ?, size = ?, storage_provider = 'local', trim_start = 0, trim_end = 0, updated_by = ?, updated_at = ?
+    WHERE id = ?
+  `).run(newRelPath, req.file.mimetype || existing.mime_type, req.file.size, updatedBy, Date.now(), itemId);
+
+  const updated = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(itemId));
+  io.to(req.room.code).emit('item:updated', updated);
+  logActivity(req.room.code, updatedBy, 'edited_media', existing.title);
+  res.json(updated);
+});
+
+// Save edited file as a new copy (Editor+)
+app.post('/api/rooms/:code/items/:itemId/copy', verifyRoomAccess, requireRole('editor'), upload.single('file'), (req, res) => {
+  const { itemId } = req.params;
+  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  if (!existing) return res.status(404).json({ error: 'Item not found' });
+  if (!req.file) return res.status(400).json({ error: 'File is required.' });
+
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  const uploadedBy = (req.body.updatedBy || req.memberName || 'Member').trim();
+  const newTitle = req.body.title?.trim() || `${existing.title} (edited)`;
+  const relPath = `${req.room.code}/${req.file.filename}`;
+  const kind = classifyMime(req.file.mimetype, req.file.originalname);
+
+  db.prepare(`
+    INSERT INTO items (
+      id, room_code, folder_id, title, original_name, mime_type, kind, size,
+      file_path, thumb_path, storage_provider, exif_json, status, caption, tags, trim_start, trim_end, reactions,
+      uploaded_by, updated_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'local', ?, 'approved', ?, ?, 0, 0, '{}', ?, ?, ?, ?)
+  `).run(
+    id, req.room.code, existing.folder_id, newTitle, req.file.originalname,
+    req.file.mimetype || existing.mime_type, kind, req.file.size, relPath,
+    existing.exif_json, existing.caption, existing.tags, uploadedBy, uploadedBy, now, now
+  );
+
+  const created = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(id));
+  io.to(req.room.code).emit('items:added', [created]);
+  logActivity(req.room.code, uploadedBy, 'saved_copy', newTitle);
+  res.status(201).json(created);
+});
+
+// Server-side FFmpeg Video Trim & Compression (Editor+)
+app.post('/api/rooms/:code/items/:itemId/trim', verifyRoomAccess, requireRole('editor'), async (req, res) => {
+  const { itemId } = req.params;
+  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  if (!existing || existing.kind !== 'video') return res.status(404).json({ error: 'Video item not found' });
+  if (existing.storage_provider === 's3') {
+    return res.status(400).json({ error: 'FFmpeg server trim is only supported for locally stored videos.' });
+  }
+
+  const { trimStart = 0, trimEnd = 0, mode = 'copy', compress = true, updatedBy } = req.body || {};
+  const startSec = Math.max(0, Number(trimStart) || 0);
+  const endSec = Number(trimEnd) || 0;
+  if (endSec > 0 && endSec <= startSec) return res.status(400).json({ error: 'End time must be greater than start time.' });
+
+  const inputFull = path.join(uploadsRoot, existing.file_path);
+  const outFilename = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}.mp4`;
+  const outRel = `${req.room.code}/${outFilename}`;
+  const outFull = path.join(uploadsRoot, outRel);
+
+  const args = ['-y', '-ss', String(startSec), '-i', inputFull];
+  if (endSec > startSec) args.push('-t', String(endSec - startSec));
+  if (compress) args.push('-c:v', 'libx264', '-preset', 'fast', '-crf', '24', '-c:a', 'aac', '-movflags', '+faststart');
+  else args.push('-c', 'copy', '-movflags', '+faststart');
+  args.push(outFull);
+
+  try {
+    await runFfmpeg(args);
+    const stat = fs.statSync(outFull);
+    const thumbPath = await tryGenerateVideoThumbnail(req.room.code, outRel);
+    const actor = (updatedBy || req.memberName || 'Member').trim();
+    const now = Date.now();
+
+    if (mode === 'replace') {
+      archiveCurrentVersion(existing, existing.updated_by, 'Before FFmpeg trim');
+      db.prepare(`
+        UPDATE items
+        SET file_path = ?, thumb_path = ?, mime_type = 'video/mp4', size = ?, trim_start = 0, trim_end = 0, updated_by = ?, updated_at = ?
+        WHERE id = ?
+      `).run(outRel, thumbPath, stat.size, actor, now, itemId);
+      const updated = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(itemId));
+      io.to(req.room.code).emit('item:updated', updated);
+      logActivity(req.room.code, actor, 'trimmed_video', existing.title);
+      return res.json(updated);
+    } else {
+      const id = crypto.randomUUID();
+      const baseTitle = existing.title.replace(/\.[^.]+$/, '');
+      db.prepare(`
+        INSERT INTO items (
+          id, room_code, folder_id, title, original_name, mime_type, kind, size,
+          file_path, thumb_path, storage_provider, exif_json, status, caption, tags, trim_start, trim_end, reactions,
+          uploaded_by, updated_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'video/mp4', 'video', ?, ?, ?, 'local', '{}', 'approved', ?, ?, 0, 0, '{}', ?, ?, ?, ?)
+      `).run(
+        id, req.room.code, existing.folder_id, `${baseTitle} (trimmed).mp4`, `${baseTitle}-trimmed.mp4`,
+        stat.size, outRel, thumbPath, existing.caption, existing.tags, actor, actor, now, now
+      );
+      const created = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(id));
+      io.to(req.room.code).emit('items:added', [created]);
+      logActivity(req.room.code, actor, 'trimmed_video', created.title);
+      return res.status(201).json(created);
+    }
+  } catch (err) {
+    fs.unlink(outFull, () => {});
+    return res.status(500).json({ error: err instanceof Error ? err.message : 'FFmpeg trim failed' });
+  }
+});
+
+// Version history
+app.get('/api/rooms/:code/items/:itemId/versions', verifyRoomAccess, (req, res) => {
+  const versions = db
+    .prepare('SELECT * FROM item_versions WHERE item_id = ? AND room_code = ? ORDER BY created_at DESC')
+    .all(req.params.itemId, req.room.code)
+    .map((v) => ({ ...v, url: v.file_path.startsWith('http') ? v.file_path : `/uploads/${v.file_path}` }));
+  res.json(versions);
+});
+
+app.post('/api/rooms/:code/items/:itemId/versions/:versionId/revert', verifyRoomAccess, requireRole('editor'), (req, res) => {
+  const { itemId, versionId } = req.params;
+  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  const version = db.prepare('SELECT * FROM item_versions WHERE id = ? AND item_id = ?').get(versionId, itemId);
+  if (!existing || !version) return res.status(404).json({ error: 'Version not found' });
+
+  const actor = (req.body?.updatedBy || req.memberName || 'Member').trim();
+  archiveCurrentVersion(existing, existing.updated_by, 'Before revert');
+
+  db.prepare('UPDATE items SET file_path = ?, mime_type = ?, size = ?, updated_by = ?, updated_at = ? WHERE id = ?')
+    .run(version.file_path, version.mime_type, version.size, actor, Date.now(), itemId);
+
+  const updated = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(itemId));
+  io.to(req.room.code).emit('item:updated', updated);
+  logActivity(req.room.code, actor, 'reverted_version', existing.title);
+  res.json(updated);
+});
+
+// Bulk ZIP Download (supports all, folderId, or specific comma-separated itemIds)
+app.get('/api/rooms/:code/download-zip', verifyRoomAccess, (req, res) => {
+  const folderId = req.query.folderId ? String(req.query.folderId) : null;
+  const itemIdsParam = req.query.itemIds ? String(req.query.itemIds) : null;
+  let rows = db.prepare("SELECT * FROM items WHERE room_code = ? AND status = 'approved'").all(req.room.code);
+  if (itemIdsParam) {
+    const idSet = new Set(itemIdsParam.split(',').map((s) => s.trim()).filter(Boolean));
+    rows = rows.filter((r) => idSet.has(r.id));
+  } else if (folderId === 'unfiled') {
+    rows = rows.filter((r) => !r.folder_id);
+  } else if (folderId && folderId !== 'all') {
+    rows = rows.filter((r) => r.folder_id === folderId);
+  }
+  if (!rows.length) return res.status(404).json({ error: 'No files to download in this selection.' });
+
+  const safeRoomName = req.room.name.replace(/[^a-zA-Z0-9_-]+/g, '_');
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${safeRoomName}-${req.room.code}.zip"`);
+
+  const archive = archiver('zip', { zlib: { level: 6 } });
+  archive.on('error', (err) => res.status(500).end(err.message));
+  archive.pipe(res);
+
+  const usedNames = new Set();
+  for (const row of rows) {
+    if (row.storage_provider === 's3') continue;
+    const fullPath = path.join(uploadsRoot, row.file_path);
+    if (!fs.existsSync(fullPath)) continue;
+    let entryName = row.title || row.original_name;
+    if (usedNames.has(entryName)) {
+      const ext = path.extname(entryName);
+      const base = entryName.slice(0, entryName.length - ext.length);
+      entryName = `${base}-${row.id.slice(0, 4)}${ext}`;
+    }
+    usedNames.add(entryName);
+    archive.file(fullPath, { name: entryName });
+  }
+  archive.finalize();
+});
+
+// Delete item
+app.delete('/api/rooms/:code/items/:itemId', verifyRoomAccess, requireRole('editor'), async (req, res) => {
+  const { itemId } = req.params;
+  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  if (!existing) return res.status(404).json({ error: 'Item not found' });
+
+  if (req.memberRole !== 'admin' && existing.uploaded_by.toLowerCase() !== req.memberName.toLowerCase()) {
+    return res.status(403).json({ error: 'Only Admins or the original uploader can delete this item.' });
+  }
+
+  const versions = db.prepare('SELECT file_path FROM item_versions WHERE item_id = ?').all(itemId);
+  db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+  await deleteFromStorage(uploadsRoot, existing.storage_provider, existing.file_path);
+  if (existing.thumb_path) fs.unlink(path.join(uploadsRoot, existing.thumb_path), () => {});
+  for (const v of versions) fs.unlink(path.join(uploadsRoot, v.file_path), () => {});
+
+  io.to(req.room.code).emit('item:deleted', { id: itemId });
+  logActivity(req.room.code, req.memberName, 'deleted', existing.title);
+  res.json({ deleted: itemId });
+});
+
+// Comments & Reactions
+app.get('/api/rooms/:code/items/:itemId/comments', verifyRoomAccess, (req, res) => {
+  res.json(db.prepare('SELECT * FROM comments WHERE item_id = ? AND room_code = ? ORDER BY created_at ASC').all(req.params.itemId, req.room.code));
+});
+
+app.post('/api/rooms/:code/items/:itemId/comments', verifyRoomAccess, (req, res) => {
+  const { author, body } = req.body || {};
+  if (!body?.trim()) return res.status(400).json({ error: 'Comment cannot be empty.' });
+  const item = db.prepare('SELECT title FROM items WHERE id = ?').get(req.params.itemId);
+  const comment = {
+    id: crypto.randomUUID(),
+    item_id: req.params.itemId,
+    room_code: req.room.code,
+    author: (author || req.memberName || 'Member').trim(),
+    body: body.trim(),
+    created_at: Date.now(),
+  };
+  db.prepare('INSERT INTO comments (id, item_id, room_code, author, body, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(comment.id, comment.item_id, comment.room_code, comment.author, comment.body, comment.created_at);
+  io.to(req.room.code).emit('comment:added', comment);
+  logActivity(req.room.code, comment.author, 'commented', item?.title || 'item', comment.body.slice(0, 60));
+  res.status(201).json(comment);
+});
+
+app.post('/api/rooms/:code/items/:itemId/reactions', verifyRoomAccess, (req, res) => {
+  const { itemId } = req.params;
+  const { emoji, member } = req.body || {};
+  if (!emoji || !member) return res.status(400).json({ error: 'Emoji and member are required.' });
+  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  if (!existing) return res.status(404).json({ error: 'Item not found' });
+
+  let reactions = {};
+  try { reactions = JSON.parse(existing.reactions || '{}'); } catch {}
+  const list = Array.isArray(reactions[emoji]) ? reactions[emoji] : [];
+  if (list.includes(member)) {
+    reactions[emoji] = list.filter((m) => m !== member);
+    if (reactions[emoji].length === 0) delete reactions[emoji];
+  } else {
+    reactions[emoji] = [...list, member];
+  }
+  db.prepare('UPDATE items SET reactions = ? WHERE id = ?').run(JSON.stringify(reactions), itemId);
+  const updated = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(itemId));
+  io.to(req.room.code).emit('item:updated', updated);
+  res.json(updated);
+});
+
+// Socket.IO presence + collaborative co-editing
+const roomMembers = new Map();
+function broadcastPresence(roomCode) {
+  const membersMap = roomMembers.get(roomCode);
+  io.to(roomCode).emit('room:presence', membersMap ? Array.from(membersMap.values()) : []);
+}
+
+io.on('connection', (socket) => {
+  socket.on('room:join', ({ roomCode, memberName }) => {
+    const code = (roomCode || '').toUpperCase().trim();
+    if (!code) return;
+    socket.join(code);
+    socket.data.roomCode = code;
+    socket.data.memberName = (memberName || 'Member').trim();
+    if (!roomMembers.has(code)) roomMembers.set(code, new Map());
+    roomMembers.get(code).set(socket.id, { id: socket.id, name: socket.data.memberName, joinedAt: Date.now() });
+    broadcastPresence(code);
+  });
+
+  socket.on('collab:join', ({ roomCode, itemId }) => {
+    const channel = `collab:${roomCode}:${itemId}`;
+    socket.join(channel);
+    socket.data.collabChannel = channel;
+  });
+
+  socket.on('collab:leave', ({ roomCode, itemId }) => {
+    const channel = `collab:${roomCode}:${itemId}`;
+    socket.leave(channel);
+    socket.to(channel).emit('collab:cursor_leave', { socketId: socket.id });
+    if (socket.data.collabChannel === channel) socket.data.collabChannel = null;
+  });
+
+  socket.on('collab:cursor', ({ roomCode, itemId, x, y, memberName, color }) => {
+    socket.to(`collab:${roomCode}:${itemId}`).volatile.emit('collab:cursor', {
+      socketId: socket.id,
+      x,
+      y,
+      memberName,
+      color,
+    });
+  });
+
+  socket.on('collab:stroke_progress', ({ roomCode, itemId, stroke }) => {
+    socket.to(`collab:${roomCode}:${itemId}`).volatile.emit('collab:stroke_progress', {
+      socketId: socket.id,
+      stroke,
+    });
+  });
+
+  socket.on('collab:stroke', ({ roomCode, itemId, stroke, memberName }) => {
+    socket.to(`collab:${roomCode}:${itemId}`).emit('collab:stroke', { socketId: socket.id, stroke, memberName });
+  });
+
+  socket.on('disconnect', () => {
+    const code = socket.data.roomCode;
+    if (code && roomMembers.has(code)) {
+      roomMembers.get(code).delete(socket.id);
+      if (roomMembers.get(code).size === 0) roomMembers.delete(code);
+      broadcastPresence(code);
+    }
+    if (socket.data.collabChannel) {
+      socket.to(socket.data.collabChannel).emit('collab:cursor_leave', { socketId: socket.id });
+    }
+  });
+});
+
+const clientDist = path.join(__dirname, '..', 'client', 'dist');
+if (fs.existsSync(clientDist)) {
+  app.use(express.static(clientDist));
+  app.get('*', (_req, res) => {
+    res.sendFile(path.join(clientDist, 'index.html'));
+  });
+}
+
+const PORT = process.env.PORT || 3001;
+server.listen(PORT, () => {
+  console.log(`PicsRoom server listening on http://localhost:${PORT}`);
+});

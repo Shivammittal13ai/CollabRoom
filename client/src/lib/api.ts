@@ -1,0 +1,336 @@
+import type {
+  ActivityEntry,
+  CloudStatus,
+  Comment,
+  Folder,
+  InviteLink,
+  ItemVersion,
+  MemberRole,
+  Room,
+  RoomItem,
+  RoomMember,
+  StorageMode,
+} from '../types';
+
+export interface AuthContext {
+  memberName: string;
+  passcode?: string;
+}
+
+async function request<T>(url: string, options: RequestInit = {}, auth?: AuthContext): Promise<T> {
+  const headers = new Headers(options.headers || {});
+  if (auth?.passcode) headers.set('x-room-passcode', auth.passcode);
+  if (auth?.memberName) headers.set('x-member-name', auth.memberName);
+
+  const res = await fetch(url, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (${res.status})`) as Error & {
+      requiresPasscode?: boolean;
+      status?: number;
+    };
+    err.requiresPasscode = data.requiresPasscode;
+    err.status = res.status;
+    throw err;
+  }
+  return data as T;
+}
+
+export const api = {
+  createRoom(name: string, createdBy: string, passcode?: string) {
+    return request<Room>('/api/rooms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, createdBy, passcode }),
+    });
+  },
+
+  joinRoom(code: string, memberName: string, passcode?: string, inviteToken?: string) {
+    return request<Room>(`/api/rooms/${encodeURIComponent(code)}/join`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ memberName, passcode, inviteToken }),
+    });
+  },
+
+  getRoomState(code: string, auth: AuthContext) {
+    return request<{
+      room: Room;
+      myRole: MemberRole;
+      members: RoomMember[];
+      folders: Folder[];
+      items: RoomItem[];
+      activities: ActivityEntry[];
+      cloudStatus: CloudStatus;
+    }>(`/api/rooms/${encodeURIComponent(code)}`, {}, auth);
+  },
+
+  updateRoomSettings(
+    code: string,
+    settings: {
+      requireApproval?: boolean;
+      defaultRole?: 'editor' | 'viewer';
+      storageMode?: StorageMode;
+      cloudConfig?: {
+        endpoint?: string;
+        region?: string;
+        bucket?: string;
+        accessKeyId?: string;
+        secretAccessKey?: string;
+        publicBaseUrl?: string;
+      };
+    },
+    auth: AuthContext
+  ) {
+    return request<{
+      requireApproval: boolean;
+      defaultRole: 'editor' | 'viewer';
+      storageMode: StorageMode;
+      cloudStatus: CloudStatus;
+    }>(
+      `/api/rooms/${encodeURIComponent(code)}/settings`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(settings),
+      },
+      auth
+    );
+  },
+
+  updateMemberRole(code: string, targetMember: string, role: MemberRole, auth: AuthContext) {
+    return request<RoomMember[]>(
+      `/api/rooms/${encodeURIComponent(code)}/members/${encodeURIComponent(targetMember)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role }),
+      },
+      auth
+    );
+  },
+
+  getInvites(code: string, auth: AuthContext) {
+    return request<InviteLink[]>(`/api/rooms/${encodeURIComponent(code)}/invites`, {}, auth);
+  },
+
+  createInvite(
+    code: string,
+    payload: { role: 'editor' | 'viewer'; expiresInHours: number | null; maxUses: number | null },
+    auth: AuthContext
+  ) {
+    return request<InviteLink>(
+      `/api/rooms/${encodeURIComponent(code)}/invites`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      auth
+    );
+  },
+
+  deleteInvite(code: string, token: string, auth: AuthContext) {
+    return request<{ deleted: string }>(
+      `/api/rooms/${encodeURIComponent(code)}/invites/${encodeURIComponent(token)}`,
+      { method: 'DELETE' },
+      auth
+    );
+  },
+
+  createFolder(code: string, name: string, auth: AuthContext) {
+    return request<Folder>(
+      `/api/rooms/${encodeURIComponent(code)}/folders`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, createdBy: auth.memberName }),
+      },
+      auth
+    );
+  },
+
+  deleteFolder(code: string, folderId: string, auth: AuthContext) {
+    return request<{ deleted: string }>(
+      `/api/rooms/${encodeURIComponent(code)}/folders/${folderId}`,
+      { method: 'DELETE' },
+      auth
+    );
+  },
+
+  uploadFiles(code: string, files: File[], folderId: string | null, auth: AuthContext) {
+    const formData = new FormData();
+    formData.append('uploadedBy', auth.memberName);
+    if (folderId) formData.append('folderId', folderId);
+    for (const file of files) formData.append('files', file);
+
+    return request<RoomItem[]>(
+      `/api/rooms/${encodeURIComponent(code)}/items`,
+      { method: 'POST', body: formData },
+      auth
+    );
+  },
+
+  cleanDuplicates(code: string, auth: AuthContext) {
+    return request<{ removed: number }>(
+      `/api/rooms/${encodeURIComponent(code)}/duplicates/clean`,
+      { method: 'POST' },
+      auth
+    );
+  },
+
+  approveItem(code: string, itemId: string, auth: AuthContext) {
+    return request<RoomItem>(
+      `/api/rooms/${encodeURIComponent(code)}/items/${itemId}/approve`,
+      { method: 'POST' },
+      auth
+    );
+  },
+
+  rejectItem(code: string, itemId: string, auth: AuthContext) {
+    return request<{ deleted: string }>(
+      `/api/rooms/${encodeURIComponent(code)}/items/${itemId}/reject`,
+      { method: 'POST' },
+      auth
+    );
+  },
+
+  updateItem(
+    code: string,
+    itemId: string,
+    patch: {
+      title?: string;
+      caption?: string;
+      tags?: string[];
+      folder_id?: string | null;
+      trim_start?: number;
+      trim_end?: number;
+    },
+    auth: AuthContext
+  ) {
+    return request<RoomItem>(
+      `/api/rooms/${encodeURIComponent(code)}/items/${itemId}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...patch, updatedBy: auth.memberName }),
+      },
+      auth
+    );
+  },
+
+  replaceItemFile(code: string, itemId: string, blob: Blob, filename: string, auth: AuthContext) {
+    const formData = new FormData();
+    formData.append('file', blob, filename);
+    formData.append('updatedBy', auth.memberName);
+    return request<RoomItem>(
+      `/api/rooms/${encodeURIComponent(code)}/items/${itemId}/file`,
+      { method: 'PUT', body: formData },
+      auth
+    );
+  },
+
+  saveItemAsCopy(
+    code: string,
+    itemId: string,
+    blob: Blob,
+    filename: string,
+    title: string,
+    auth: AuthContext
+  ) {
+    const formData = new FormData();
+    formData.append('file', blob, filename);
+    formData.append('title', title);
+    formData.append('updatedBy', auth.memberName);
+    return request<RoomItem>(
+      `/api/rooms/${encodeURIComponent(code)}/items/${itemId}/copy`,
+      { method: 'POST', body: formData },
+      auth
+    );
+  },
+
+  trimVideoServer(
+    code: string,
+    itemId: string,
+    payload: { trimStart: number; trimEnd: number; mode: 'replace' | 'copy'; compress: boolean },
+    auth: AuthContext
+  ) {
+    return request<RoomItem>(
+      `/api/rooms/${encodeURIComponent(code)}/items/${itemId}/trim`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, updatedBy: auth.memberName }),
+      },
+      auth
+    );
+  },
+
+  getVersions(code: string, itemId: string, auth: AuthContext) {
+    return request<ItemVersion[]>(
+      `/api/rooms/${encodeURIComponent(code)}/items/${itemId}/versions`,
+      {},
+      auth
+    );
+  },
+
+  revertVersion(code: string, itemId: string, versionId: string, auth: AuthContext) {
+    return request<RoomItem>(
+      `/api/rooms/${encodeURIComponent(code)}/items/${itemId}/versions/${versionId}/revert`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updatedBy: auth.memberName }),
+      },
+      auth
+    );
+  },
+
+  deleteItem(code: string, itemId: string, auth: AuthContext) {
+    return request<{ deleted: string }>(
+      `/api/rooms/${encodeURIComponent(code)}/items/${itemId}`,
+      { method: 'DELETE' },
+      auth
+    );
+  },
+
+  getComments(code: string, itemId: string, auth: AuthContext) {
+    return request<Comment[]>(
+      `/api/rooms/${encodeURIComponent(code)}/items/${itemId}/comments`,
+      {},
+      auth
+    );
+  },
+
+  addComment(code: string, itemId: string, body: string, auth: AuthContext) {
+    return request<Comment>(
+      `/api/rooms/${encodeURIComponent(code)}/items/${itemId}/comments`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ author: auth.memberName, body }),
+      },
+      auth
+    );
+  },
+
+  toggleReaction(code: string, itemId: string, emoji: string, auth: AuthContext) {
+    return request<RoomItem>(
+      `/api/rooms/${encodeURIComponent(code)}/items/${itemId}/reactions`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ emoji, member: auth.memberName }),
+      },
+      auth
+    );
+  },
+
+  getZipDownloadUrl(code: string, folderId: string, passcode?: string, itemIds?: string[]) {
+    const params = new URLSearchParams();
+    if (itemIds && itemIds.length > 0) params.set('itemIds', itemIds.join(','));
+    else if (folderId) params.set('folderId', folderId);
+    if (passcode) params.set('passcode', passcode);
+    return `/api/rooms/${encodeURIComponent(code)}/download-zip?${params.toString()}`;
+  },
+};
