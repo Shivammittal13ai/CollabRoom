@@ -10,7 +10,7 @@ import multer from 'multer';
 import archiver from 'archiver';
 import ffmpegPath from 'ffmpeg-static';
 import { Server } from 'socket.io';
-import { db, parseItemRow } from './db.js';
+import { db, initDb, parseItemRow } from './db.js';
 import {
   analyzeImageSmart,
   computeFileSha256,
@@ -48,10 +48,9 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, uptime: process.uptime() });
 });
 
-// Stream S3 / Supabase / R2 objects directly (works for both public & private buckets, zero CORS issues)
 app.get('/api/s3-file/:itemId', async (req, res) => {
   try {
-    const item = db.prepare('SELECT * FROM items WHERE id = ?').get(req.params.itemId);
+    const item = await db.get('SELECT * FROM items WHERE id = ?', req.params.itemId);
     if (!item || item.storage_provider !== 's3') {
       return res.status(404).json({ error: 'Cloud file not found' });
     }
@@ -73,7 +72,7 @@ app.get('/api/s3-file/:itemId', async (req, res) => {
 
 const ROLE_RANK = { viewer: 1, editor: 2, admin: 3 };
 
-function logActivity(roomCode, actor, action, targetTitle = '', details = '') {
+async function logActivity(roomCode, actor, action, targetTitle = '', details = '') {
   const entry = {
     id: crypto.randomUUID(),
     room_code: roomCode,
@@ -83,9 +82,16 @@ function logActivity(roomCode, actor, action, targetTitle = '', details = '') {
     details,
     created_at: Date.now(),
   };
-  db.prepare(
-    'INSERT INTO activities (id, room_code, actor, action, target_title, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  ).run(entry.id, entry.room_code, entry.actor, entry.action, entry.target_title, entry.details, entry.created_at);
+  await db.run(
+    'INSERT INTO activities (id, room_code, actor, action, target_title, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    entry.id,
+    entry.room_code,
+    entry.actor,
+    entry.action,
+    entry.target_title,
+    entry.details,
+    entry.created_at
+  );
   io.to(roomCode).emit('activity:added', entry);
   return entry;
 }
@@ -141,33 +147,39 @@ async function tryGenerateVideoThumbnail(roomCode, videoRelPath) {
   return null;
 }
 
-function getMemberRole(roomCode, memberName, room) {
+async function getMemberRole(roomCode, memberName, room) {
   if (!memberName) return 'viewer';
   if (room && room.created_by.toLowerCase() === memberName.trim().toLowerCase()) return 'admin';
-  const row = db
-    .prepare('SELECT role FROM room_members WHERE room_code = ? AND lower(member_name) = lower(?)')
-    .get(roomCode, memberName.trim());
+  const row = await db.get(
+    'SELECT role FROM room_members WHERE room_code = ? AND lower(member_name) = lower(?)',
+    roomCode,
+    memberName.trim()
+  );
   return row?.role || room?.default_role || 'editor';
 }
 
-function verifyRoomAccess(req, res, next) {
-  const code = (req.params.code || '').toUpperCase().trim();
-  const room = db.prepare('SELECT * FROM rooms WHERE code = ?').get(code);
-  if (!room) return res.status(404).json({ error: 'Room not found' });
+async function verifyRoomAccess(req, res, next) {
+  try {
+    const code = (req.params.code || '').toUpperCase().trim();
+    const room = await db.get('SELECT * FROM rooms WHERE code = ?', code);
+    if (!room) return res.status(404).json({ error: 'Room not found' });
 
-  if (room.passcode_hash) {
-    const provided = req.headers['x-room-passcode'] || req.body?.passcode || req.query?.passcode || '';
-    if (hashPasscode(String(provided)) !== room.passcode_hash) {
-      return res.status(403).json({ error: 'Invalid room passcode', requiresPasscode: true });
+    if (room.passcode_hash) {
+      const provided = req.headers['x-room-passcode'] || req.body?.passcode || req.query?.passcode || '';
+      if (hashPasscode(String(provided)) !== room.passcode_hash) {
+        return res.status(403).json({ error: 'Invalid room passcode', requiresPasscode: true });
+      }
     }
+    const memberName = String(
+      req.headers['x-member-name'] || req.body?.memberName || req.body?.updatedBy || req.body?.uploadedBy || ''
+    ).trim();
+    req.room = room;
+    req.memberName = memberName;
+    req.memberRole = await getMemberRole(code, memberName, room);
+    next();
+  } catch (err) {
+    next(err);
   }
-  const memberName = String(
-    req.headers['x-member-name'] || req.body?.memberName || req.body?.updatedBy || req.body?.uploadedBy || ''
-  ).trim();
-  req.room = room;
-  req.memberName = memberName;
-  req.memberRole = getMemberRole(code, memberName, room);
-  next();
 }
 
 function requireRole(minRole) {
@@ -201,29 +213,44 @@ const upload = multer({
 });
 
 // Room creation
-app.post('/api/rooms', (req, res) => {
+app.post('/api/rooms', async (req, res) => {
   const { name, createdBy, passcode } = req.body || {};
   if (!name?.trim() || !createdBy?.trim()) {
     return res.status(400).json({ error: 'Room name and your display name are required.' });
   }
 
   let code = generateRoomCode();
-  while (db.prepare('SELECT 1 FROM rooms WHERE code = ?').get(code)) {
+  while (await db.get('SELECT 1 FROM rooms WHERE code = ?', code)) {
     code = generateRoomCode();
   }
 
   const now = Date.now();
   const passcodeHash = hashPasscode(passcode);
   const creator = createdBy.trim();
-  db.prepare(
-    'INSERT INTO rooms (code, name, passcode_hash, created_by, require_approval, default_role, storage_mode, created_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?)'
-  ).run(code, name.trim(), passcodeHash, creator, 'editor', 'local', now);
+  const defaultStorageMode = getCloudConfigStatus().configured ? 's3' : 'local';
 
-  db.prepare(
-    'INSERT OR REPLACE INTO room_members (room_code, member_name, role, joined_at) VALUES (?, ?, ?, ?)'
-  ).run(code, creator, 'admin', now);
+  await db.run(
+    'INSERT INTO rooms (code, name, passcode_hash, created_by, require_approval, default_role, storage_mode, created_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?)',
+    code,
+    name.trim(),
+    passcodeHash,
+    creator,
+    'editor',
+    defaultStorageMode,
+    now
+  );
 
-  logActivity(code, creator, 'created_room', name.trim());
+  await db.run(
+    `INSERT INTO room_members (room_code, member_name, role, joined_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT (room_code, member_name) DO UPDATE SET role = excluded.role, joined_at = excluded.joined_at`,
+    code,
+    creator,
+    'admin',
+    now
+  );
+
+  await logActivity(code, creator, 'created_room', name.trim());
 
   res.status(201).json({
     code,
@@ -232,16 +259,16 @@ app.post('/api/rooms', (req, res) => {
     createdBy: creator,
     requireApproval: false,
     defaultRole: 'editor',
-    storageMode: 'local',
+    storageMode: defaultStorageMode,
     role: 'admin',
     createdAt: now,
   });
 });
 
 // Join / verify room
-app.post('/api/rooms/:code/join', (req, res) => {
+app.post('/api/rooms/:code/join', async (req, res) => {
   const code = (req.params.code || '').toUpperCase().trim();
-  const room = db.prepare('SELECT * FROM rooms WHERE code = ?').get(code);
+  const room = await db.get('SELECT * FROM rooms WHERE code = ?', code);
   if (!room) return res.status(404).json({ error: 'Room not found. Check the room code.' });
 
   const { passcode, memberName, inviteToken } = req.body || {};
@@ -249,9 +276,11 @@ app.post('/api/rooms/:code/join', (req, res) => {
   let assignedRole = null;
 
   if (inviteToken) {
-    const invite = db
-      .prepare('SELECT * FROM invites WHERE token = ? AND room_code = ?')
-      .get(String(inviteToken).trim(), code);
+    const invite = await db.get(
+      'SELECT * FROM invites WHERE token = ? AND room_code = ?',
+      String(inviteToken).trim(),
+      code
+    );
     if (!invite) return res.status(403).json({ error: 'Invalid invite token.' });
     if (invite.expires_at && Date.now() > invite.expires_at) {
       return res.status(403).json({ error: 'This invite link has expired.' });
@@ -259,7 +288,7 @@ app.post('/api/rooms/:code/join', (req, res) => {
     if (invite.max_uses && invite.uses >= invite.max_uses) {
       return res.status(403).json({ error: 'This invite link has reached its maximum uses.' });
     }
-    db.prepare('UPDATE invites SET uses = uses + 1 WHERE token = ?').run(invite.token);
+    await db.run('UPDATE invites SET uses = uses + 1 WHERE token = ?', invite.token);
     assignedRole = invite.role;
   } else if (room.passcode_hash) {
     if (!passcode) return res.status(403).json({ error: 'Passcode required', requiresPasscode: true });
@@ -268,19 +297,28 @@ app.post('/api/rooms/:code/join', (req, res) => {
     }
   }
 
-  const existingMember = db
-    .prepare('SELECT * FROM room_members WHERE room_code = ? AND lower(member_name) = lower(?)')
-    .get(code, cleanMember);
+  const existingMember = await db.get(
+    'SELECT * FROM room_members WHERE room_code = ? AND lower(member_name) = lower(?)',
+    code,
+    cleanMember
+  );
 
   let finalRole = existingMember?.role || assignedRole || room.default_role || 'editor';
   if (room.created_by.toLowerCase() === cleanMember.toLowerCase()) finalRole = 'admin';
   else if (assignedRole) finalRole = assignedRole;
 
-  db.prepare(
-    'INSERT OR REPLACE INTO room_members (room_code, member_name, role, joined_at) VALUES (?, ?, ?, ?)'
-  ).run(code, existingMember?.member_name || cleanMember, finalRole, existingMember?.joined_at || Date.now());
+  await db.run(
+    `INSERT INTO room_members (room_code, member_name, role, joined_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT (room_code, member_name) DO UPDATE SET role = excluded.role, joined_at = excluded.joined_at`,
+    code,
+    existingMember?.member_name || cleanMember,
+    finalRole,
+    existingMember?.joined_at || Date.now()
+  );
 
-  io.to(code).emit('members:updated', db.prepare('SELECT * FROM room_members WHERE room_code = ? ORDER BY joined_at ASC').all(code));
+  const members = await db.all('SELECT * FROM room_members WHERE room_code = ? ORDER BY joined_at ASC', code);
+  io.to(code).emit('members:updated', members);
 
   res.json({
     code: room.code,
@@ -296,15 +334,11 @@ app.post('/api/rooms/:code/join', (req, res) => {
 });
 
 // Get full room state
-app.get('/api/rooms/:code', verifyRoomAccess, (req, res) => {
+app.get('/api/rooms/:code', verifyRoomAccess, async (req, res) => {
   const { code, name, passcode_hash, created_by, require_approval, default_role, storage_mode, created_at } = req.room;
-  const folders = db
-    .prepare('SELECT * FROM folders WHERE room_code = ? ORDER BY created_at ASC')
-    .all(code);
-  const allItems = db
-    .prepare('SELECT * FROM items WHERE room_code = ? ORDER BY updated_at DESC')
-    .all(code)
-    .map(parseItemRow);
+  const folders = await db.all('SELECT * FROM folders WHERE room_code = ? ORDER BY created_at ASC', code);
+  const rawItems = await db.all('SELECT * FROM items WHERE room_code = ? ORDER BY updated_at DESC', code);
+  const allItems = rawItems.map(parseItemRow);
 
   const visibleItems = allItems.filter((it) => {
     if (it.status === 'approved') return true;
@@ -312,13 +346,8 @@ app.get('/api/rooms/:code', verifyRoomAccess, (req, res) => {
     return it.uploaded_by.toLowerCase() === req.memberName.toLowerCase();
   });
 
-  const members = db
-    .prepare('SELECT * FROM room_members WHERE room_code = ? ORDER BY joined_at ASC')
-    .all(code);
-
-  const activities = db
-    .prepare('SELECT * FROM activities WHERE room_code = ? ORDER BY created_at DESC LIMIT 60')
-    .all(code);
+  const members = await db.all('SELECT * FROM room_members WHERE room_code = ? ORDER BY joined_at ASC', code);
+  const activities = await db.all('SELECT * FROM activities WHERE room_code = ? ORDER BY created_at DESC LIMIT 60', code);
 
   res.json({
     room: {
@@ -341,7 +370,7 @@ app.get('/api/rooms/:code', verifyRoomAccess, (req, res) => {
 });
 
 // Room settings & Cloud Storage config (Admin only)
-app.patch('/api/rooms/:code/settings', verifyRoomAccess, requireRole('admin'), (req, res) => {
+app.patch('/api/rooms/:code/settings', verifyRoomAccess, requireRole('admin'), async (req, res) => {
   const { requireApproval, defaultRole, storageMode, cloudConfig } = req.body || {};
   if (cloudConfig && typeof cloudConfig === 'object') {
     updateCloudConfig(cloudConfig);
@@ -350,7 +379,8 @@ app.patch('/api/rooms/:code/settings', verifyRoomAccess, requireRole('admin'), (
   const nextDefaultRole = ['editor', 'viewer'].includes(defaultRole) ? defaultRole : req.room.default_role;
   const nextStorageMode = ['local', 's3'].includes(storageMode) ? storageMode : (req.room.storage_mode || 'local');
 
-  db.prepare('UPDATE rooms SET require_approval = ?, default_role = ?, storage_mode = ? WHERE code = ?').run(
+  await db.run(
+    'UPDATE rooms SET require_approval = ?, default_role = ?, storage_mode = ? WHERE code = ?',
     nextApproval,
     nextDefaultRole,
     nextStorageMode,
@@ -368,7 +398,7 @@ app.patch('/api/rooms/:code/settings', verifyRoomAccess, requireRole('admin'), (
 });
 
 // Update member role (Admin only)
-app.patch('/api/rooms/:code/members/:memberName', verifyRoomAccess, requireRole('admin'), (req, res) => {
+app.patch('/api/rooms/:code/members/:memberName', verifyRoomAccess, requireRole('admin'), async (req, res) => {
   const target = decodeURIComponent(req.params.memberName);
   const { role } = req.body || {};
   if (!['admin', 'editor', 'viewer'].includes(role)) return res.status(400).json({ error: 'Invalid role.' });
@@ -376,21 +406,25 @@ app.patch('/api/rooms/:code/members/:memberName', verifyRoomAccess, requireRole(
     return res.status(400).json({ error: 'Cannot change room creator role.' });
   }
 
-  db.prepare('UPDATE room_members SET role = ? WHERE room_code = ? AND lower(member_name) = lower(?)')
-    .run(role, req.room.code, target);
+  await db.run(
+    'UPDATE room_members SET role = ? WHERE room_code = ? AND lower(member_name) = lower(?)',
+    role,
+    req.room.code,
+    target
+  );
 
-  const members = db.prepare('SELECT * FROM room_members WHERE room_code = ? ORDER BY joined_at ASC').all(req.room.code);
+  const members = await db.all('SELECT * FROM room_members WHERE room_code = ? ORDER BY joined_at ASC', req.room.code);
   io.to(req.room.code).emit('members:updated', members);
-  logActivity(req.room.code, req.memberName, 'changed_role', target, `to ${role}`);
+  await logActivity(req.room.code, req.memberName, 'changed_role', target, `to ${role}`);
   res.json(members);
 });
 
 // Invites (Admin only)
-app.get('/api/rooms/:code/invites', verifyRoomAccess, requireRole('admin'), (req, res) => {
-  res.json(db.prepare('SELECT * FROM invites WHERE room_code = ? ORDER BY created_at DESC').all(req.room.code));
+app.get('/api/rooms/:code/invites', verifyRoomAccess, requireRole('admin'), async (req, res) => {
+  res.json(await db.all('SELECT * FROM invites WHERE room_code = ? ORDER BY created_at DESC', req.room.code));
 });
 
-app.post('/api/rooms/:code/invites', verifyRoomAccess, requireRole('admin'), (req, res) => {
+app.post('/api/rooms/:code/invites', verifyRoomAccess, requireRole('admin'), async (req, res) => {
   const { role = 'editor', expiresInHours = 24, maxUses = null } = req.body || {};
   if (!['editor', 'viewer'].includes(role)) return res.status(400).json({ error: 'Invite role must be editor or viewer.' });
   const token = crypto.randomBytes(6).toString('hex').toUpperCase();
@@ -405,19 +439,26 @@ app.post('/api/rooms/:code/invites', verifyRoomAccess, requireRole('admin'), (re
     uses: 0,
     created_at: now,
   };
-  db.prepare(
-    'INSERT INTO invites (token, room_code, role, created_by, expires_at, max_uses, uses, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
-  ).run(invite.token, invite.room_code, invite.role, invite.created_by, invite.expires_at, invite.max_uses, invite.created_at);
+  await db.run(
+    'INSERT INTO invites (token, room_code, role, created_by, expires_at, max_uses, uses, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)',
+    invite.token,
+    invite.room_code,
+    invite.role,
+    invite.created_by,
+    invite.expires_at,
+    invite.max_uses,
+    invite.created_at
+  );
   res.status(201).json(invite);
 });
 
-app.delete('/api/rooms/:code/invites/:token', verifyRoomAccess, requireRole('admin'), (req, res) => {
-  db.prepare('DELETE FROM invites WHERE token = ? AND room_code = ?').run(req.params.token, req.room.code);
+app.delete('/api/rooms/:code/invites/:token', verifyRoomAccess, requireRole('admin'), async (req, res) => {
+  await db.run('DELETE FROM invites WHERE token = ? AND room_code = ?', req.params.token, req.room.code);
   res.json({ deleted: req.params.token });
 });
 
 // Folders
-app.post('/api/rooms/:code/folders', verifyRoomAccess, requireRole('editor'), (req, res) => {
+app.post('/api/rooms/:code/folders', verifyRoomAccess, requireRole('editor'), async (req, res) => {
   const { name, createdBy } = req.body || {};
   if (!name?.trim()) return res.status(400).json({ error: 'Folder name is required.' });
   const folder = {
@@ -427,21 +468,27 @@ app.post('/api/rooms/:code/folders', verifyRoomAccess, requireRole('editor'), (r
     created_by: (createdBy || req.memberName || 'Member').trim(),
     created_at: Date.now(),
   };
-  db.prepare('INSERT INTO folders (id, room_code, name, created_by, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run(folder.id, folder.room_code, folder.name, folder.created_by, folder.created_at);
+  await db.run(
+    'INSERT INTO folders (id, room_code, name, created_by, created_at) VALUES (?, ?, ?, ?, ?)',
+    folder.id,
+    folder.room_code,
+    folder.name,
+    folder.created_by,
+    folder.created_at
+  );
   io.to(req.room.code).emit('folder:created', folder);
-  logActivity(req.room.code, folder.created_by, 'created_folder', folder.name);
+  await logActivity(req.room.code, folder.created_by, 'created_folder', folder.name);
   res.status(201).json(folder);
 });
 
-app.delete('/api/rooms/:code/folders/:folderId', verifyRoomAccess, requireRole('admin'), (req, res) => {
+app.delete('/api/rooms/:code/folders/:folderId', verifyRoomAccess, requireRole('admin'), async (req, res) => {
   const { folderId } = req.params;
-  const existing = db.prepare('SELECT * FROM folders WHERE id = ? AND room_code = ?').get(folderId, req.room.code);
+  const existing = await db.get('SELECT * FROM folders WHERE id = ? AND room_code = ?', folderId, req.room.code);
   if (!existing) return res.status(404).json({ error: 'Folder not found' });
-  db.prepare('UPDATE items SET folder_id = NULL WHERE folder_id = ? AND room_code = ?').run(folderId, req.room.code);
-  db.prepare('DELETE FROM folders WHERE id = ?').run(folderId);
+  await db.run('UPDATE items SET folder_id = NULL WHERE folder_id = ? AND room_code = ?', folderId, req.room.code);
+  await db.run('DELETE FROM folders WHERE id = ?', folderId);
   io.to(req.room.code).emit('folder:deleted', { id: folderId });
-  logActivity(req.room.code, req.memberName, 'deleted_folder', existing.name);
+  await logActivity(req.room.code, req.memberName, 'deleted_folder', existing.name);
   res.json({ deleted: folderId });
 });
 
@@ -455,19 +502,9 @@ app.post('/api/rooms/:code/items', verifyRoomAccess, requireRole('editor'), uplo
   const now = Date.now();
   const needsApproval = Boolean(req.room.require_approval) && req.memberRole !== 'admin';
   const status = needsApproval ? 'pending' : 'approved';
-  const existingItems = db
-    .prepare('SELECT id, title, file_hash, phash FROM items WHERE room_code = ?')
-    .all(req.room.code);
+  const existingItems = await db.all('SELECT id, title, file_hash, phash FROM items WHERE room_code = ?', req.room.code);
 
   const createdItems = [];
-  const insertStmt = db.prepare(`
-    INSERT INTO items (
-      id, room_code, folder_id, title, original_name, mime_type, kind, size,
-      file_path, thumb_path, storage_provider, file_hash, phash, duplicate_of, exif_json,
-      status, caption, tags, trim_start, trim_end, reactions,
-      uploaded_by, updated_by, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, 0, '{}', ?, ?, ?, ?)
-  `);
 
   for (const file of files) {
     const id = crypto.randomUUID();
@@ -494,7 +531,6 @@ app.post('/api/rooms/:code/items', verifyRoomAccess, requireRole('editor'), uplo
       autoTags = ['file'];
     }
 
-    // Duplicate / similar check against existing room items
     let duplicateOf = null;
     for (const ex of existingItems) {
       if (ex.file_hash && ex.file_hash === fileHash) {
@@ -509,7 +545,13 @@ app.post('/api/rooms/:code/items', verifyRoomAccess, requireRole('editor'), uplo
 
     const stored = await uploadToCloudIfEnabled(req.room.storage_mode, fullPath, relPath, file.mimetype);
 
-    insertStmt.run(
+    await db.run(
+      `INSERT INTO items (
+        id, room_code, folder_id, title, original_name, mime_type, kind, size,
+        file_path, thumb_path, storage_provider, file_hash, phash, duplicate_of, exif_json,
+        status, caption, tags, trim_start, trim_end, reactions,
+        uploaded_by, updated_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, 0, '{}', ?, ?, ?, ?)`,
       id,
       req.room.code,
       folderId,
@@ -534,9 +576,9 @@ app.post('/api/rooms/:code/items', verifyRoomAccess, requireRole('editor'), uplo
     );
 
     existingItems.push({ id, title: file.originalname, file_hash: fileHash, phash });
-    const parsed = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(id));
+    const parsed = parseItemRow(await db.get('SELECT * FROM items WHERE id = ?', id));
     createdItems.push(parsed);
-    logActivity(
+    await logActivity(
       req.room.code,
       uploadedBy,
       'uploaded',
@@ -551,51 +593,49 @@ app.post('/api/rooms/:code/items', verifyRoomAccess, requireRole('editor'), uplo
 
 // Clean duplicates (Editor+)
 app.post('/api/rooms/:code/duplicates/clean', verifyRoomAccess, requireRole('editor'), async (req, res) => {
-  const dupes = db
-    .prepare('SELECT * FROM items WHERE room_code = ? AND duplicate_of IS NOT NULL')
-    .all(req.room.code);
+  const dupes = await db.all('SELECT * FROM items WHERE room_code = ? AND duplicate_of IS NOT NULL', req.room.code);
   for (const d of dupes) {
-    db.prepare('DELETE FROM items WHERE id = ?').run(d.id);
+    await db.run('DELETE FROM items WHERE id = ?', d.id);
     await deleteFromStorage(uploadsRoot, d.storage_provider, d.file_path);
     if (d.thumb_path) fs.unlink(path.join(uploadsRoot, d.thumb_path), () => {});
     io.to(req.room.code).emit('item:deleted', { id: d.id });
   }
   if (dupes.length > 0) {
-    logActivity(req.room.code, req.memberName, 'cleaned_duplicates', `${dupes.length} duplicate(s)`);
+    await logActivity(req.room.code, req.memberName, 'cleaned_duplicates', `${dupes.length} duplicate(s)`);
   }
   res.json({ removed: dupes.length });
 });
 
 // Moderation approve / reject (Admin only)
-app.post('/api/rooms/:code/items/:itemId/approve', verifyRoomAccess, requireRole('admin'), (req, res) => {
+app.post('/api/rooms/:code/items/:itemId/approve', verifyRoomAccess, requireRole('admin'), async (req, res) => {
   const { itemId } = req.params;
-  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  const existing = await db.get('SELECT * FROM items WHERE id = ? AND room_code = ?', itemId, req.room.code);
   if (!existing) return res.status(404).json({ error: 'Item not found' });
 
-  db.prepare('UPDATE items SET status = ?, updated_at = ? WHERE id = ?').run('approved', Date.now(), itemId);
-  const updated = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(itemId));
+  await db.run('UPDATE items SET status = ?, updated_at = ? WHERE id = ?', 'approved', Date.now(), itemId);
+  const updated = parseItemRow(await db.get('SELECT * FROM items WHERE id = ?', itemId));
   io.to(req.room.code).emit('item:updated', updated);
-  logActivity(req.room.code, req.memberName, 'approved', existing.title);
+  await logActivity(req.room.code, req.memberName, 'approved', existing.title);
   res.json(updated);
 });
 
 app.post('/api/rooms/:code/items/:itemId/reject', verifyRoomAccess, requireRole('admin'), async (req, res) => {
   const { itemId } = req.params;
-  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  const existing = await db.get('SELECT * FROM items WHERE id = ? AND room_code = ?', itemId, req.room.code);
   if (!existing) return res.status(404).json({ error: 'Item not found' });
 
-  db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+  await db.run('DELETE FROM items WHERE id = ?', itemId);
   await deleteFromStorage(uploadsRoot, existing.storage_provider, existing.file_path);
   if (existing.thumb_path) fs.unlink(path.join(uploadsRoot, existing.thumb_path), () => {});
   io.to(req.room.code).emit('item:deleted', { id: itemId });
-  logActivity(req.room.code, req.memberName, 'rejected', existing.title);
+  await logActivity(req.room.code, req.memberName, 'rejected', existing.title);
   res.json({ deleted: itemId });
 });
 
 // Update item metadata (Editor+)
-app.patch('/api/rooms/:code/items/:itemId', verifyRoomAccess, requireRole('editor'), (req, res) => {
+app.patch('/api/rooms/:code/items/:itemId', verifyRoomAccess, requireRole('editor'), async (req, res) => {
   const { itemId } = req.params;
-  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  const existing = await db.get('SELECT * FROM items WHERE id = ? AND room_code = ?', itemId, req.room.code);
   if (!existing) return res.status(404).json({ error: 'Item not found' });
 
   const { title, caption, tags, folder_id, trim_start, trim_end, updatedBy } = req.body || {};
@@ -607,23 +647,31 @@ app.patch('/api/rooms/:code/items/:itemId', verifyRoomAccess, requireRole('edito
   const nextTrimEnd = typeof trim_end === 'number' ? trim_end : existing.trim_end;
   const nextUpdater = (updatedBy || req.memberName || 'Member').trim();
 
-  db.prepare(`
-    UPDATE items
-    SET title = ?, caption = ?, tags = ?, folder_id = ?, trim_start = ?, trim_end = ?, updated_by = ?, updated_at = ?
-    WHERE id = ?
-  `).run(nextTitle, nextCaption, nextTags, nextFolder, nextTrimStart, nextTrimEnd, nextUpdater, Date.now(), itemId);
+  await db.run(
+    `UPDATE items
+     SET title = ?, caption = ?, tags = ?, folder_id = ?, trim_start = ?, trim_end = ?, updated_by = ?, updated_at = ?
+     WHERE id = ?`,
+    nextTitle,
+    nextCaption,
+    nextTags,
+    nextFolder,
+    nextTrimStart,
+    nextTrimEnd,
+    nextUpdater,
+    Date.now(),
+    itemId
+  );
 
-  const updated = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(itemId));
+  const updated = parseItemRow(await db.get('SELECT * FROM items WHERE id = ?', itemId));
   io.to(req.room.code).emit('item:updated', updated);
-  logActivity(req.room.code, nextUpdater, 'updated_details', nextTitle);
+  await logActivity(req.room.code, nextUpdater, 'updated_details', nextTitle);
   res.json(updated);
 });
 
-function archiveCurrentVersion(existing, editedBy, note) {
-  db.prepare(`
-    INSERT INTO item_versions (id, item_id, room_code, file_path, mime_type, size, edited_by, note, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
+async function archiveCurrentVersion(existing, editedBy, note) {
+  await db.run(
+    `INSERT INTO item_versions (id, item_id, room_code, file_path, mime_type, size, edited_by, note, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     crypto.randomUUID(),
     existing.id,
     existing.room_code,
@@ -637,32 +685,41 @@ function archiveCurrentVersion(existing, editedBy, note) {
 }
 
 // Replace edited file + keep version history (Editor+)
-app.put('/api/rooms/:code/items/:itemId/file', verifyRoomAccess, requireRole('editor'), upload.single('file'), (req, res) => {
+app.put('/api/rooms/:code/items/:itemId/file', verifyRoomAccess, requireRole('editor'), upload.single('file'), async (req, res) => {
   const { itemId } = req.params;
-  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  const existing = await db.get('SELECT * FROM items WHERE id = ? AND room_code = ?', itemId, req.room.code);
   if (!existing) return res.status(404).json({ error: 'Item not found' });
   if (!req.file) return res.status(400).json({ error: 'Edited file is required.' });
 
   const updatedBy = (req.body.updatedBy || req.memberName || 'Member').trim();
-  archiveCurrentVersion(existing, existing.updated_by, 'Previous version');
+  await archiveCurrentVersion(existing, existing.updated_by, 'Previous version');
 
-  const newRelPath = `${req.room.code}/${req.file.filename}`;
-  db.prepare(`
-    UPDATE items
-    SET file_path = ?, mime_type = ?, size = ?, storage_provider = 'local', trim_start = 0, trim_end = 0, updated_by = ?, updated_at = ?
-    WHERE id = ?
-  `).run(newRelPath, req.file.mimetype || existing.mime_type, req.file.size, updatedBy, Date.now(), itemId);
+  const relPath = `${req.room.code}/${req.file.filename}`;
+  const stored = await uploadToCloudIfEnabled(req.room.storage_mode, req.file.path, relPath, req.file.mimetype);
 
-  const updated = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(itemId));
+  await db.run(
+    `UPDATE items
+     SET file_path = ?, mime_type = ?, size = ?, storage_provider = ?, trim_start = 0, trim_end = 0, updated_by = ?, updated_at = ?
+     WHERE id = ?`,
+    stored.filePath,
+    req.file.mimetype || existing.mime_type,
+    req.file.size,
+    stored.provider,
+    updatedBy,
+    Date.now(),
+    itemId
+  );
+
+  const updated = parseItemRow(await db.get('SELECT * FROM items WHERE id = ?', itemId));
   io.to(req.room.code).emit('item:updated', updated);
-  logActivity(req.room.code, updatedBy, 'edited_media', existing.title);
+  await logActivity(req.room.code, updatedBy, 'edited_media', existing.title);
   res.json(updated);
 });
 
 // Save edited file as a new copy (Editor+)
-app.post('/api/rooms/:code/items/:itemId/copy', verifyRoomAccess, requireRole('editor'), upload.single('file'), (req, res) => {
+app.post('/api/rooms/:code/items/:itemId/copy', verifyRoomAccess, requireRole('editor'), upload.single('file'), async (req, res) => {
   const { itemId } = req.params;
-  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  const existing = await db.get('SELECT * FROM items WHERE id = ? AND room_code = ?', itemId, req.room.code);
   if (!existing) return res.status(404).json({ error: 'Item not found' });
   if (!req.file) return res.status(400).json({ error: 'File is required.' });
 
@@ -672,29 +729,43 @@ app.post('/api/rooms/:code/items/:itemId/copy', verifyRoomAccess, requireRole('e
   const newTitle = req.body.title?.trim() || `${existing.title} (edited)`;
   const relPath = `${req.room.code}/${req.file.filename}`;
   const kind = classifyMime(req.file.mimetype, req.file.originalname);
+  const stored = await uploadToCloudIfEnabled(req.room.storage_mode, req.file.path, relPath, req.file.mimetype);
 
-  db.prepare(`
-    INSERT INTO items (
+  await db.run(
+    `INSERT INTO items (
       id, room_code, folder_id, title, original_name, mime_type, kind, size,
       file_path, thumb_path, storage_provider, exif_json, status, caption, tags, trim_start, trim_end, reactions,
       uploaded_by, updated_by, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'local', ?, 'approved', ?, ?, 0, 0, '{}', ?, ?, ?, ?)
-  `).run(
-    id, req.room.code, existing.folder_id, newTitle, req.file.originalname,
-    req.file.mimetype || existing.mime_type, kind, req.file.size, relPath,
-    existing.exif_json, existing.caption, existing.tags, uploadedBy, uploadedBy, now, now
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'approved', ?, ?, 0, 0, '{}', ?, ?, ?, ?)`,
+    id,
+    req.room.code,
+    existing.folder_id,
+    newTitle,
+    req.file.originalname,
+    req.file.mimetype || existing.mime_type,
+    kind,
+    req.file.size,
+    stored.filePath,
+    stored.provider,
+    existing.exif_json,
+    existing.caption,
+    existing.tags,
+    uploadedBy,
+    uploadedBy,
+    now,
+    now
   );
 
-  const created = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(id));
+  const created = parseItemRow(await db.get('SELECT * FROM items WHERE id = ?', id));
   io.to(req.room.code).emit('items:added', [created]);
-  logActivity(req.room.code, uploadedBy, 'saved_copy', newTitle);
+  await logActivity(req.room.code, uploadedBy, 'saved_copy', newTitle);
   res.status(201).json(created);
 });
 
 // Server-side FFmpeg Video Trim & Compression (Editor+)
 app.post('/api/rooms/:code/items/:itemId/trim', verifyRoomAccess, requireRole('editor'), async (req, res) => {
   const { itemId } = req.params;
-  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  const existing = await db.get('SELECT * FROM items WHERE id = ? AND room_code = ?', itemId, req.room.code);
   if (!existing || existing.kind !== 'video') return res.status(404).json({ error: 'Video item not found' });
   if (existing.storage_provider === 's3') {
     return res.status(400).json({ error: 'FFmpeg server trim is only supported for locally stored videos.' });
@@ -724,32 +795,49 @@ app.post('/api/rooms/:code/items/:itemId/trim', verifyRoomAccess, requireRole('e
     const now = Date.now();
 
     if (mode === 'replace') {
-      archiveCurrentVersion(existing, existing.updated_by, 'Before FFmpeg trim');
-      db.prepare(`
-        UPDATE items
-        SET file_path = ?, thumb_path = ?, mime_type = 'video/mp4', size = ?, trim_start = 0, trim_end = 0, updated_by = ?, updated_at = ?
-        WHERE id = ?
-      `).run(outRel, thumbPath, stat.size, actor, now, itemId);
-      const updated = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(itemId));
+      await archiveCurrentVersion(existing, existing.updated_by, 'Before FFmpeg trim');
+      await db.run(
+        `UPDATE items
+         SET file_path = ?, thumb_path = ?, mime_type = 'video/mp4', size = ?, trim_start = 0, trim_end = 0, updated_by = ?, updated_at = ?
+         WHERE id = ?`,
+        outRel,
+        thumbPath,
+        stat.size,
+        actor,
+        now,
+        itemId
+      );
+      const updated = parseItemRow(await db.get('SELECT * FROM items WHERE id = ?', itemId));
       io.to(req.room.code).emit('item:updated', updated);
-      logActivity(req.room.code, actor, 'trimmed_video', existing.title);
+      await logActivity(req.room.code, actor, 'trimmed_video', existing.title);
       return res.json(updated);
     } else {
       const id = crypto.randomUUID();
       const baseTitle = existing.title.replace(/\.[^.]+$/, '');
-      db.prepare(`
-        INSERT INTO items (
+      await db.run(
+        `INSERT INTO items (
           id, room_code, folder_id, title, original_name, mime_type, kind, size,
           file_path, thumb_path, storage_provider, exif_json, status, caption, tags, trim_start, trim_end, reactions,
           uploaded_by, updated_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, 'video/mp4', 'video', ?, ?, ?, 'local', '{}', 'approved', ?, ?, 0, 0, '{}', ?, ?, ?, ?)
-      `).run(
-        id, req.room.code, existing.folder_id, `${baseTitle} (trimmed).mp4`, `${baseTitle}-trimmed.mp4`,
-        stat.size, outRel, thumbPath, existing.caption, existing.tags, actor, actor, now, now
+        ) VALUES (?, ?, ?, ?, ?, 'video/mp4', 'video', ?, ?, ?, 'local', '{}', 'approved', ?, ?, 0, 0, '{}', ?, ?, ?, ?)`,
+        id,
+        req.room.code,
+        existing.folder_id,
+        `${baseTitle} (trimmed).mp4`,
+        `${baseTitle}-trimmed.mp4`,
+        stat.size,
+        outRel,
+        thumbPath,
+        existing.caption,
+        existing.tags,
+        actor,
+        actor,
+        now,
+        now
       );
-      const created = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(id));
+      const created = parseItemRow(await db.get('SELECT * FROM items WHERE id = ?', id));
       io.to(req.room.code).emit('items:added', [created]);
-      logActivity(req.room.code, actor, 'trimmed_video', created.title);
+      await logActivity(req.room.code, actor, 'trimmed_video', created.title);
       return res.status(201).json(created);
     }
   } catch (err) {
@@ -759,37 +847,47 @@ app.post('/api/rooms/:code/items/:itemId/trim', verifyRoomAccess, requireRole('e
 });
 
 // Version history
-app.get('/api/rooms/:code/items/:itemId/versions', verifyRoomAccess, (req, res) => {
-  const versions = db
-    .prepare('SELECT * FROM item_versions WHERE item_id = ? AND room_code = ? ORDER BY created_at DESC')
-    .all(req.params.itemId, req.room.code)
-    .map((v) => ({ ...v, url: v.file_path.startsWith('http') ? v.file_path : `/uploads/${v.file_path}` }));
-  res.json(versions);
+app.get('/api/rooms/:code/items/:itemId/versions', verifyRoomAccess, async (req, res) => {
+  const rows = await db.all(
+    'SELECT * FROM item_versions WHERE item_id = ? AND room_code = ? ORDER BY created_at DESC',
+    req.params.itemId,
+    req.room.code
+  );
+  res.json(
+    rows.map((v) => ({ ...v, url: v.file_path.startsWith('http') ? v.file_path : `/uploads/${v.file_path}` }))
+  );
 });
 
-app.post('/api/rooms/:code/items/:itemId/versions/:versionId/revert', verifyRoomAccess, requireRole('editor'), (req, res) => {
+app.post('/api/rooms/:code/items/:itemId/versions/:versionId/revert', verifyRoomAccess, requireRole('editor'), async (req, res) => {
   const { itemId, versionId } = req.params;
-  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
-  const version = db.prepare('SELECT * FROM item_versions WHERE id = ? AND item_id = ?').get(versionId, itemId);
+  const existing = await db.get('SELECT * FROM items WHERE id = ? AND room_code = ?', itemId, req.room.code);
+  const version = await db.get('SELECT * FROM item_versions WHERE id = ? AND item_id = ?', versionId, itemId);
   if (!existing || !version) return res.status(404).json({ error: 'Version not found' });
 
   const actor = (req.body?.updatedBy || req.memberName || 'Member').trim();
-  archiveCurrentVersion(existing, existing.updated_by, 'Before revert');
+  await archiveCurrentVersion(existing, existing.updated_by, 'Before revert');
 
-  db.prepare('UPDATE items SET file_path = ?, mime_type = ?, size = ?, updated_by = ?, updated_at = ? WHERE id = ?')
-    .run(version.file_path, version.mime_type, version.size, actor, Date.now(), itemId);
+  await db.run(
+    'UPDATE items SET file_path = ?, mime_type = ?, size = ?, updated_by = ?, updated_at = ? WHERE id = ?',
+    version.file_path,
+    version.mime_type,
+    version.size,
+    actor,
+    Date.now(),
+    itemId
+  );
 
-  const updated = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(itemId));
+  const updated = parseItemRow(await db.get('SELECT * FROM items WHERE id = ?', itemId));
   io.to(req.room.code).emit('item:updated', updated);
-  logActivity(req.room.code, actor, 'reverted_version', existing.title);
+  await logActivity(req.room.code, actor, 'reverted_version', existing.title);
   res.json(updated);
 });
 
-// Bulk ZIP Download (supports all, folderId, or specific comma-separated itemIds)
-app.get('/api/rooms/:code/download-zip', verifyRoomAccess, (req, res) => {
+// Bulk ZIP Download
+app.get('/api/rooms/:code/download-zip', verifyRoomAccess, async (req, res) => {
   const folderId = req.query.folderId ? String(req.query.folderId) : null;
   const itemIdsParam = req.query.itemIds ? String(req.query.itemIds) : null;
-  let rows = db.prepare("SELECT * FROM items WHERE room_code = ? AND status = 'approved'").all(req.room.code);
+  let rows = await db.all("SELECT * FROM items WHERE room_code = ? AND status = 'approved'", req.room.code);
   if (itemIdsParam) {
     const idSet = new Set(itemIdsParam.split(',').map((s) => s.trim()).filter(Boolean));
     rows = rows.filter((r) => idSet.has(r.id));
@@ -810,9 +908,6 @@ app.get('/api/rooms/:code/download-zip', verifyRoomAccess, (req, res) => {
 
   const usedNames = new Set();
   for (const row of rows) {
-    if (row.storage_provider === 's3') continue;
-    const fullPath = path.join(uploadsRoot, row.file_path);
-    if (!fs.existsSync(fullPath)) continue;
     let entryName = row.title || row.original_name;
     if (usedNames.has(entryName)) {
       const ext = path.extname(entryName);
@@ -820,7 +915,22 @@ app.get('/api/rooms/:code/download-zip', verifyRoomAccess, (req, res) => {
       entryName = `${base}-${row.id.slice(0, 4)}${ext}`;
     }
     usedNames.add(entryName);
-    archive.file(fullPath, { name: entryName });
+
+    if (row.storage_provider === 's3') {
+      try {
+        const obj = await getFromCloud(row.file_path);
+        if (obj.Body) {
+          const bytes = await obj.Body.transformToByteArray();
+          archive.append(Buffer.from(bytes), { name: entryName });
+        }
+      } catch {}
+      continue;
+    }
+
+    const fullPath = path.join(uploadsRoot, row.file_path);
+    if (fs.existsSync(fullPath)) {
+      archive.file(fullPath, { name: entryName });
+    }
   }
   archive.finalize();
 });
@@ -828,33 +938,39 @@ app.get('/api/rooms/:code/download-zip', verifyRoomAccess, (req, res) => {
 // Delete item
 app.delete('/api/rooms/:code/items/:itemId', verifyRoomAccess, requireRole('editor'), async (req, res) => {
   const { itemId } = req.params;
-  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  const existing = await db.get('SELECT * FROM items WHERE id = ? AND room_code = ?', itemId, req.room.code);
   if (!existing) return res.status(404).json({ error: 'Item not found' });
 
   if (req.memberRole !== 'admin' && existing.uploaded_by.toLowerCase() !== req.memberName.toLowerCase()) {
     return res.status(403).json({ error: 'Only Admins or the original uploader can delete this item.' });
   }
 
-  const versions = db.prepare('SELECT file_path FROM item_versions WHERE item_id = ?').all(itemId);
-  db.prepare('DELETE FROM items WHERE id = ?').run(itemId);
+  const versions = await db.all('SELECT file_path FROM item_versions WHERE item_id = ?', itemId);
+  await db.run('DELETE FROM items WHERE id = ?', itemId);
   await deleteFromStorage(uploadsRoot, existing.storage_provider, existing.file_path);
   if (existing.thumb_path) fs.unlink(path.join(uploadsRoot, existing.thumb_path), () => {});
   for (const v of versions) fs.unlink(path.join(uploadsRoot, v.file_path), () => {});
 
   io.to(req.room.code).emit('item:deleted', { id: itemId });
-  logActivity(req.room.code, req.memberName, 'deleted', existing.title);
+  await logActivity(req.room.code, req.memberName, 'deleted', existing.title);
   res.json({ deleted: itemId });
 });
 
 // Comments & Reactions
-app.get('/api/rooms/:code/items/:itemId/comments', verifyRoomAccess, (req, res) => {
-  res.json(db.prepare('SELECT * FROM comments WHERE item_id = ? AND room_code = ? ORDER BY created_at ASC').all(req.params.itemId, req.room.code));
+app.get('/api/rooms/:code/items/:itemId/comments', verifyRoomAccess, async (req, res) => {
+  res.json(
+    await db.all(
+      'SELECT * FROM comments WHERE item_id = ? AND room_code = ? ORDER BY created_at ASC',
+      req.params.itemId,
+      req.room.code
+    )
+  );
 });
 
-app.post('/api/rooms/:code/items/:itemId/comments', verifyRoomAccess, (req, res) => {
+app.post('/api/rooms/:code/items/:itemId/comments', verifyRoomAccess, async (req, res) => {
   const { author, body } = req.body || {};
   if (!body?.trim()) return res.status(400).json({ error: 'Comment cannot be empty.' });
-  const item = db.prepare('SELECT title FROM items WHERE id = ?').get(req.params.itemId);
+  const item = await db.get('SELECT title FROM items WHERE id = ?', req.params.itemId);
   const comment = {
     id: crypto.randomUUID(),
     item_id: req.params.itemId,
@@ -863,18 +979,25 @@ app.post('/api/rooms/:code/items/:itemId/comments', verifyRoomAccess, (req, res)
     body: body.trim(),
     created_at: Date.now(),
   };
-  db.prepare('INSERT INTO comments (id, item_id, room_code, author, body, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(comment.id, comment.item_id, comment.room_code, comment.author, comment.body, comment.created_at);
+  await db.run(
+    'INSERT INTO comments (id, item_id, room_code, author, body, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    comment.id,
+    comment.item_id,
+    comment.room_code,
+    comment.author,
+    comment.body,
+    comment.created_at
+  );
   io.to(req.room.code).emit('comment:added', comment);
-  logActivity(req.room.code, comment.author, 'commented', item?.title || 'item', comment.body.slice(0, 60));
+  await logActivity(req.room.code, comment.author, 'commented', item?.title || 'item', comment.body.slice(0, 60));
   res.status(201).json(comment);
 });
 
-app.post('/api/rooms/:code/items/:itemId/reactions', verifyRoomAccess, (req, res) => {
+app.post('/api/rooms/:code/items/:itemId/reactions', verifyRoomAccess, async (req, res) => {
   const { itemId } = req.params;
   const { emoji, member } = req.body || {};
   if (!emoji || !member) return res.status(400).json({ error: 'Emoji and member are required.' });
-  const existing = db.prepare('SELECT * FROM items WHERE id = ? AND room_code = ?').get(itemId, req.room.code);
+  const existing = await db.get('SELECT * FROM items WHERE id = ? AND room_code = ?', itemId, req.room.code);
   if (!existing) return res.status(404).json({ error: 'Item not found' });
 
   let reactions = {};
@@ -886,28 +1009,29 @@ app.post('/api/rooms/:code/items/:itemId/reactions', verifyRoomAccess, (req, res
   } else {
     reactions[emoji] = [...list, member];
   }
-  db.prepare('UPDATE items SET reactions = ? WHERE id = ?').run(JSON.stringify(reactions), itemId);
-  const updated = parseItemRow(db.prepare('SELECT * FROM items WHERE id = ?').get(itemId));
+  await db.run('UPDATE items SET reactions = ? WHERE id = ?', JSON.stringify(reactions), itemId);
+  const updated = parseItemRow(await db.get('SELECT * FROM items WHERE id = ?', itemId));
   io.to(req.room.code).emit('item:updated', updated);
   res.json(updated);
 });
 
 // Real-time Chat (Group + Private DMs)
-app.get('/api/rooms/:code/messages', verifyRoomAccess, (req, res) => {
+app.get('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
   const me = req.memberName.toLowerCase();
-  const rows = db
-    .prepare(
-      `SELECT * FROM messages
-       WHERE room_code = ?
-         AND (recipient IS NULL OR lower(sender) = ? OR lower(recipient) = ?)
-       ORDER BY created_at ASC
-       LIMIT 300`
-    )
-    .all(req.room.code, me, me);
+  const rows = await db.all(
+    `SELECT * FROM messages
+     WHERE room_code = ?
+       AND (recipient IS NULL OR lower(sender) = ? OR lower(recipient) = ?)
+     ORDER BY created_at ASC
+     LIMIT 300`,
+    req.room.code,
+    me,
+    me
+  );
   res.json(rows);
 });
 
-app.post('/api/rooms/:code/messages', verifyRoomAccess, (req, res) => {
+app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
   const { body, recipient, sender } = req.body || {};
   if (!body?.trim()) return res.status(400).json({ error: 'Message cannot be empty.' });
 
@@ -922,9 +1046,15 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, (req, res) => {
     created_at: Date.now(),
   };
 
-  db.prepare(
-    'INSERT INTO messages (id, room_code, sender, recipient, body, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(msg.id, msg.room_code, msg.sender, msg.recipient, msg.body, msg.created_at);
+  await db.run(
+    'INSERT INTO messages (id, room_code, sender, recipient, body, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    msg.id,
+    msg.room_code,
+    msg.sender,
+    msg.recipient,
+    msg.body,
+    msg.created_at
+  );
 
   if (cleanRecipient) {
     io.to(`user:${req.room.code}:${cleanSender.toLowerCase()}`)
@@ -1025,6 +1155,7 @@ if (fs.existsSync(clientDist)) {
 }
 
 const PORT = process.env.PORT || 3001;
+await initDb();
 server.listen(PORT, () => {
   console.log(`CollabRoom server listening on http://localhost:${PORT}`);
 });

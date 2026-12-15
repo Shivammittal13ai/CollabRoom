@@ -2,17 +2,19 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import pg from 'pg';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataDir = path.join(__dirname, 'data');
-fs.mkdirSync(dataDir, { recursive: true });
+let usePostgres = false;
+let sqliteDb = null;
+let pgPool = null;
 
-export const db = new DatabaseSync(path.join(dataDir, 'picsroom.db'));
+function convertPlaceholders(sql) {
+  let i = 0;
+  return sql.replace(/\?/g, () => `$${++i}`);
+}
 
-db.exec(`
-  PRAGMA journal_mode = WAL;
-  PRAGMA foreign_keys = ON;
-
+const SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS rooms (
     code TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -21,14 +23,14 @@ db.exec(`
     require_approval INTEGER NOT NULL DEFAULT 0,
     default_role TEXT NOT NULL DEFAULT 'editor',
     storage_mode TEXT NOT NULL DEFAULT 'local',
-    created_at INTEGER NOT NULL
+    created_at BIGINT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS room_members (
     room_code TEXT NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
     member_name TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'editor',
-    joined_at INTEGER NOT NULL,
+    joined_at BIGINT NOT NULL,
     PRIMARY KEY (room_code, member_name)
   );
 
@@ -37,10 +39,10 @@ db.exec(`
     room_code TEXT NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
     role TEXT NOT NULL DEFAULT 'editor',
     created_by TEXT NOT NULL,
-    expires_at INTEGER,
+    expires_at BIGINT,
     max_uses INTEGER,
     uses INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL
+    created_at BIGINT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS folders (
@@ -48,7 +50,7 @@ db.exec(`
     room_code TEXT NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
     name TEXT NOT NULL,
     created_by TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at BIGINT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS items (
@@ -59,7 +61,7 @@ db.exec(`
     original_name TEXT NOT NULL,
     mime_type TEXT NOT NULL,
     kind TEXT NOT NULL,
-    size INTEGER NOT NULL,
+    size BIGINT NOT NULL,
     file_path TEXT NOT NULL,
     thumb_path TEXT,
     storage_provider TEXT NOT NULL DEFAULT 'local',
@@ -70,13 +72,13 @@ db.exec(`
     status TEXT NOT NULL DEFAULT 'approved',
     caption TEXT NOT NULL DEFAULT '',
     tags TEXT NOT NULL DEFAULT '[]',
-    trim_start REAL NOT NULL DEFAULT 0,
-    trim_end REAL NOT NULL DEFAULT 0,
+    trim_start DOUBLE PRECISION NOT NULL DEFAULT 0,
+    trim_end DOUBLE PRECISION NOT NULL DEFAULT 0,
     reactions TEXT NOT NULL DEFAULT '{}',
     uploaded_by TEXT NOT NULL,
     updated_by TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS item_versions (
@@ -85,10 +87,10 @@ db.exec(`
     room_code TEXT NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
     file_path TEXT NOT NULL,
     mime_type TEXT NOT NULL,
-    size INTEGER NOT NULL,
+    size BIGINT NOT NULL,
     edited_by TEXT NOT NULL,
     note TEXT NOT NULL DEFAULT '',
-    created_at INTEGER NOT NULL
+    created_at BIGINT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS comments (
@@ -97,7 +99,7 @@ db.exec(`
     room_code TEXT NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
     author TEXT NOT NULL,
     body TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at BIGINT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS activities (
@@ -107,7 +109,7 @@ db.exec(`
     action TEXT NOT NULL,
     target_title TEXT NOT NULL DEFAULT '',
     details TEXT NOT NULL DEFAULT '',
-    created_at INTEGER NOT NULL
+    created_at BIGINT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS messages (
@@ -116,7 +118,7 @@ db.exec(`
     sender TEXT NOT NULL,
     recipient TEXT,
     body TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at BIGINT NOT NULL
   );
 
   CREATE INDEX IF NOT EXISTS idx_folders_room ON folders(room_code);
@@ -126,21 +128,78 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_invites_room ON invites(room_code);
   CREATE INDEX IF NOT EXISTS idx_activities_room ON activities(room_code);
   CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_code);
-`);
+`;
 
-const safeAlter = (sql) => {
-  try { db.exec(sql); } catch {}
+export async function initDb() {
+  usePostgres = Boolean(process.env.DATABASE_URL);
+  if (usePostgres) {
+    pgPool = new pg.Pool({
+      connectionString: process.env.DATABASE_URL,
+      ssl: { rejectUnauthorized: false },
+    });
+    await pgPool.query(SCHEMA_SQL);
+    console.log('Connected to PostgreSQL database');
+  } else {
+    const dataDir = path.join(__dirname, 'data');
+    fs.mkdirSync(dataDir, { recursive: true });
+    sqliteDb = new DatabaseSync(path.join(dataDir, 'picsroom.db'));
+    sqliteDb.exec(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;`);
+    sqliteDb.exec(SCHEMA_SQL);
+
+    const safeAlter = (sql) => {
+      try { sqliteDb.exec(sql); } catch {}
+    };
+    safeAlter(`ALTER TABLE rooms ADD COLUMN require_approval INTEGER NOT NULL DEFAULT 0`);
+    safeAlter(`ALTER TABLE rooms ADD COLUMN default_role TEXT NOT NULL DEFAULT 'editor'`);
+    safeAlter(`ALTER TABLE rooms ADD COLUMN storage_mode TEXT NOT NULL DEFAULT 'local'`);
+    safeAlter(`ALTER TABLE items ADD COLUMN thumb_path TEXT`);
+    safeAlter(`ALTER TABLE items ADD COLUMN storage_provider TEXT NOT NULL DEFAULT 'local'`);
+    safeAlter(`ALTER TABLE items ADD COLUMN file_hash TEXT`);
+    safeAlter(`ALTER TABLE items ADD COLUMN phash TEXT`);
+    safeAlter(`ALTER TABLE items ADD COLUMN duplicate_of TEXT`);
+    safeAlter(`ALTER TABLE items ADD COLUMN exif_json TEXT NOT NULL DEFAULT '{}'`);
+    safeAlter(`ALTER TABLE items ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'`);
+    console.log('Connected to local SQLite database');
+  }
+}
+
+function normalizeRowNumbers(row) {
+  if (!row) return null;
+  // pg returns BIGINT as string; convert numeric timestamp/size fields to Number
+  const numFields = ['created_at', 'updated_at', 'joined_at', 'expires_at', 'size'];
+  const out = { ...row };
+  for (const f of numFields) {
+    if (out[f] !== undefined && out[f] !== null) {
+      out[f] = Number(out[f]);
+    }
+  }
+  return out;
+}
+
+export const db = {
+  async get(sql, ...params) {
+    if (usePostgres) {
+      const res = await pgPool.query(convertPlaceholders(sql), params);
+      return normalizeRowNumbers(res.rows[0] || null);
+    }
+    return sqliteDb.prepare(sql).get(...params) || null;
+  },
+
+  async all(sql, ...params) {
+    if (usePostgres) {
+      const res = await pgPool.query(convertPlaceholders(sql), params);
+      return res.rows.map(normalizeRowNumbers);
+    }
+    return sqliteDb.prepare(sql).all(...params);
+  },
+
+  async run(sql, ...params) {
+    if (usePostgres) {
+      return await pgPool.query(convertPlaceholders(sql), params);
+    }
+    return sqliteDb.prepare(sql).run(...params);
+  },
 };
-safeAlter(`ALTER TABLE rooms ADD COLUMN require_approval INTEGER NOT NULL DEFAULT 0`);
-safeAlter(`ALTER TABLE rooms ADD COLUMN default_role TEXT NOT NULL DEFAULT 'editor'`);
-safeAlter(`ALTER TABLE rooms ADD COLUMN storage_mode TEXT NOT NULL DEFAULT 'local'`);
-safeAlter(`ALTER TABLE items ADD COLUMN thumb_path TEXT`);
-safeAlter(`ALTER TABLE items ADD COLUMN storage_provider TEXT NOT NULL DEFAULT 'local'`);
-safeAlter(`ALTER TABLE items ADD COLUMN file_hash TEXT`);
-safeAlter(`ALTER TABLE items ADD COLUMN phash TEXT`);
-safeAlter(`ALTER TABLE items ADD COLUMN duplicate_of TEXT`);
-safeAlter(`ALTER TABLE items ADD COLUMN exif_json TEXT NOT NULL DEFAULT '{}'`);
-safeAlter(`ALTER TABLE items ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'`);
 
 export function parseItemRow(row) {
   if (!row) return null;
