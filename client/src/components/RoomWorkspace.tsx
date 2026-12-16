@@ -174,6 +174,29 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
   const [showZipModal, setShowZipModal] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const muteStorageKey = `collabroom_muted_chats_${session.code}_${session.memberName.toLowerCase()}`;
+  const [mutedChannels, setMutedChannels] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem(`collabroom_muted_chats_${session.code}_${session.memberName.toLowerCase()}`);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const mutedChannelsRef = useRef(mutedChannels);
+  mutedChannelsRef.current = mutedChannels;
+  const toggleMuteChannel = (channel: string) => {
+    const k = channel.toLowerCase();
+    setMutedChannels((prev) => {
+      const next = { ...prev, [k]: !prev[k] };
+      try {
+        localStorage.setItem(muteStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  };
   const [toast, setToast] = useState<string | null>(null);
 
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -456,21 +479,24 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
           showChatRef.current && chatChannelRef.current.toLowerCase() === key.toLowerCase();
         if (!viewingThis) {
           setUnreadByChannel((prev) => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
-          const lowerBody = (msg.body || '').toLowerCase();
-          const mentionedMe =
-            lowerBody.includes(`@${session.memberName.toLowerCase()}`) ||
-            lowerBody.includes('@everyone') ||
-            lowerBody.includes('@all');
-          showToast(
-            isPrivGroup
-              ? `Private group (${msg.sender}): ${msg.body.slice(0, 40)}`
-              : msg.recipient
-                ? `Private DM from ${msg.sender}: ${msg.body.slice(0, 40)}`
-                : mentionedMe
-                  ? `📣 ${msg.sender} mentioned you: ${msg.body.slice(0, 40)}`
-                  : `${msg.sender}: ${msg.body.slice(0, 40)}`
-          );
-          if (soundEnabledRef.current) playNotificationChime();
+          const isMuted = Boolean(mutedChannelsRef.current[key.toLowerCase()]);
+          if (!isMuted) {
+            const lowerBody = (msg.body || '').toLowerCase();
+            const mentionedMe =
+              lowerBody.includes(`@${session.memberName.toLowerCase()}`) ||
+              lowerBody.includes('@everyone') ||
+              lowerBody.includes('@all');
+            showToast(
+              isPrivGroup
+                ? `Private group (${msg.sender}): ${msg.body.slice(0, 40)}`
+                : msg.recipient
+                  ? `Private DM from ${msg.sender}: ${msg.body.slice(0, 40)}`
+                  : mentionedMe
+                    ? `📣 ${msg.sender} mentioned you: ${msg.body.slice(0, 40)}`
+                    : `${msg.sender}: ${msg.body.slice(0, 40)}`
+            );
+            if (soundEnabledRef.current) playNotificationChime();
+          }
         }
       }
     };
@@ -2239,6 +2265,8 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
         members={roomMembers}
         onlineMembers={onlineMembers}
         unreadByChannel={unreadByChannel}
+        mutedChannels={mutedChannels}
+        onToggleMuteChannel={toggleMuteChannel}
         activeChannel={chatChannel}
         onSelectChannel={openChatChannel}
         onStartCall={(req) => {

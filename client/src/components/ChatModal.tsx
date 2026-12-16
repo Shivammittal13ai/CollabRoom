@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import EmojiPicker, { Theme as EmojiTheme, type EmojiClickData } from 'emoji-picker-react';
 import {
+  Bell,
+  BellOff,
   Check,
   CheckCheck,
   ChevronDown,
@@ -57,6 +59,8 @@ interface ChatModalProps {
   members: RoomMember[];
   onlineMembers: PresenceMember[];
   unreadByChannel: Record<string, number>;
+  mutedChannels: Record<string, boolean>;
+  onToggleMuteChannel: (channel: string) => void;
   activeChannel: string; // 'group', 'group:<id>', or member_name
   onSelectChannel: (channel: string) => void;
   chatGroups: ChatGroup[];
@@ -189,6 +193,8 @@ export function ChatModal({
   members,
   onlineMembers,
   unreadByChannel,
+  mutedChannels,
+  onToggleMuteChannel,
   activeChannel,
   onSelectChannel,
   chatGroups,
@@ -851,6 +857,11 @@ export function ChatModal({
                 <Lock size={11} /> {activePrivateGroup ? `${activePrivateGroup.members.length} members` : 'Private'}
               </span>
             )}
+            {mutedChannels[activeChannel.toLowerCase()] && (
+              <span title="Notifications muted" style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--text-muted)', flexShrink: 0 }}>
+                <BellOff size={14} />
+              </span>
+            )}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, position: 'relative' }}>
             <button
@@ -1030,6 +1041,20 @@ export function ChatModal({
                     <span className="nav-item-left" style={{ gap: 8 }}>
                       <Star size={14} color={showStarredOnly ? '#fbbf24' : undefined} />
                       <span>{showStarredOnly ? 'Show all messages' : 'Starred messages'}</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="nav-item"
+                    style={{ fontSize: '0.82rem', padding: '7px 10px' }}
+                    onClick={() => {
+                      onToggleMuteChannel(activeChannel);
+                      setShowHeaderMenu(false);
+                    }}
+                  >
+                    <span className="nav-item-left" style={{ gap: 8 }}>
+                      {mutedChannels[activeChannel.toLowerCase()] ? <Bell size={14} /> : <BellOff size={14} />}
+                      <span>{mutedChannels[activeChannel.toLowerCase()] ? 'Unmute notifications' : 'Mute notifications'}</span>
                     </span>
                   </button>
                   <button
