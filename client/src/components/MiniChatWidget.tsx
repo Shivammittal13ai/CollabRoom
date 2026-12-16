@@ -26,18 +26,23 @@ interface MiniChatWidgetProps {
   messages: ChatMessage[];
   members: RoomMember[];
   onlineMembers: PresenceMember[];
-  pendingRefItem: RoomItem | null;
-  onClearRefItem: () => void;
+  pendingRefItems: RoomItem[];
+  onRemoveRefItem: (id: string) => void;
+  onClearRefItems: () => void;
   onOpenMediaRef: (itemId: string) => void;
 }
 
-export function parseRefItem(val?: string | ChatRefItem | null): ChatRefItem | null {
-  if (!val) return null;
-  if (typeof val === 'object') return val;
+export function parseRefItems(val?: string | ChatRefItem | ChatRefItem[] | null): ChatRefItem[] {
+  if (!val) return [];
+  if (Array.isArray(val)) return val;
+  if (typeof val === 'object') return [val];
   try {
-    return JSON.parse(val) as ChatRefItem;
+    const parsed = JSON.parse(val);
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed && typeof parsed === 'object') return [parsed as ChatRefItem];
+    return [];
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -56,8 +61,9 @@ export function MiniChatWidget({
   messages,
   members,
   onlineMembers,
-  pendingRefItem,
-  onClearRefItem,
+  pendingRefItems,
+  onRemoveRefItem,
+  onClearRefItems,
   onOpenMediaRef,
 }: MiniChatWidgetProps) {
   const [text, setText] = useState('');
@@ -94,11 +100,11 @@ export function MiniChatWidget({
   }, [open, minimized, visibleMessages.length, activeChannel, roomCode, auth.memberName]);
 
   useEffect(() => {
-    if (open && pendingRefItem) {
+    if (open && pendingRefItems.length > 0) {
       setMinimized(false);
       setTimeout(() => inputRef.current?.focus(), 60);
     }
-  }, [open, pendingRefItem]);
+  }, [open, pendingRefItems.length]);
 
   if (!open) return null;
 
@@ -113,28 +119,32 @@ export function MiniChatWidget({
   async function handleSend(e: FormEvent) {
     e.preventDefault();
     const trimmed = text.trim();
-    if (!trimmed && !pendingRefItem) return;
+    if (!trimmed && pendingRefItems.length === 0) return;
     setSending(true);
     setError('');
-    const refPayload: ChatRefItem | null = pendingRefItem
-      ? {
-          id: pendingRefItem.id,
-          title: pendingRefItem.title,
-          kind: pendingRefItem.kind,
-          url: pendingRefItem.url,
-          thumbUrl: pendingRefItem.thumbUrl || null,
-        }
-      : null;
+    const refPayload: ChatRefItem[] | null =
+      pendingRefItems.length > 0
+        ? pendingRefItems.map((it) => ({
+            id: it.id,
+            title: it.title,
+            kind: it.kind,
+            url: it.url,
+            thumbUrl: it.thumbUrl || null,
+          }))
+        : null;
     try {
       await api.sendMessage(
         roomCode,
-        trimmed || `Shared ${pendingRefItem?.title || 'media'}`,
+        trimmed ||
+          (pendingRefItems.length === 1
+            ? `Shared ${pendingRefItems[0].title}`
+            : `Shared ${pendingRefItems.length} items`),
         activeChannel === 'group' ? null : activeChannel,
         auth,
         { msgType: 'text', refItem: refPayload }
       );
       setText('');
-      if (pendingRefItem) onClearRefItem();
+      if (pendingRefItems.length > 0) onClearRefItems();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to send');
     } finally {
@@ -266,15 +276,15 @@ export function MiniChatWidget({
           >
             {visibleMessages.length === 0 && (
               <div style={{ margin: 'auto', textAlign: 'center', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                {pendingRefItem
-                  ? `Write a message about "${pendingRefItem.title}" below.`
+                {pendingRefItems.length > 0
+                  ? `Write a message about ${pendingRefItems.length === 1 ? `"${pendingRefItems[0].title}"` : `${pendingRefItems.length} selected items`} below.`
                   : 'No messages yet. Start the conversation!'}
               </div>
             )}
 
             {visibleMessages.map((m) => {
               const isMe = m.sender.toLowerCase() === auth.memberName.toLowerCase();
-              const refItem = parseRefItem(m.ref_item);
+              const refItems = parseRefItems(m.ref_item);
               const readBy = parseList(m.read_by).filter((n) => n.toLowerCase() !== auth.memberName.toLowerCase());
               const deliveredTo = parseList(m.delivered_to).filter(
                 (n) => n.toLowerCase() !== auth.memberName.toLowerCase()
@@ -300,70 +310,74 @@ export function MiniChatWidget({
                     </div>
                   )}
 
-                  {refItem && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenMediaRef(refItem.id)}
-                      style={{
-                        width: '100%',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        padding: 6,
-                        marginBottom: 5,
-                        borderRadius: 8,
-                        border: '1px solid rgba(255,255,255,0.2)',
-                        background: isMe ? 'rgba(0,0,0,0.2)' : 'var(--bg-elevated)',
-                        color: 'inherit',
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                      }}
-                    >
-                      {refItem.kind === 'image' ? (
-                        <img
-                          src={refItem.url}
-                          alt={refItem.title}
-                          style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
-                        />
-                      ) : refItem.kind === 'video' && refItem.thumbUrl ? (
-                        <img
-                          src={refItem.thumbUrl}
-                          alt={refItem.title}
-                          style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
-                        />
-                      ) : (
-                        <div
+                  {refItems.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 5 }}>
+                      {refItems.map((refItem) => (
+                        <button
+                          key={refItem.id}
+                          type="button"
+                          onClick={() => onOpenMediaRef(refItem.id)}
                           style={{
-                            width: 34,
-                            height: 34,
-                            borderRadius: 6,
-                            background: 'rgba(255,255,255,0.1)',
+                            width: '100%',
                             display: 'flex',
                             alignItems: 'center',
-                            justifyContent: 'center',
-                            flexShrink: 0,
+                            gap: 8,
+                            padding: 6,
+                            borderRadius: 8,
+                            border: '1px solid rgba(255,255,255,0.2)',
+                            background: isMe ? 'rgba(0,0,0,0.2)' : 'var(--bg-elevated)',
+                            color: 'inherit',
+                            cursor: 'pointer',
+                            textAlign: 'left',
                           }}
                         >
-                          {refItem.kind === 'video' ? <Film size={16} /> : <FileText size={16} />}
-                        </div>
-                      )}
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div
-                          style={{
-                            fontWeight: 600,
-                            fontSize: '0.75rem',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {refItem.title}
-                        </div>
-                        <div style={{ fontSize: '0.67rem', opacity: 0.8, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                          <ExternalLink size={10} /> Open media
-                        </div>
-                      </div>
-                    </button>
+                          {refItem.kind === 'image' ? (
+                            <img
+                              src={refItem.url}
+                              alt={refItem.title}
+                              style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
+                            />
+                          ) : refItem.kind === 'video' && refItem.thumbUrl ? (
+                            <img
+                              src={refItem.thumbUrl}
+                              alt={refItem.title}
+                              style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
+                            />
+                          ) : (
+                            <div
+                              style={{
+                                width: 34,
+                                height: 34,
+                                borderRadius: 6,
+                                background: 'rgba(255,255,255,0.1)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {refItem.kind === 'video' ? <Film size={16} /> : <FileText size={16} />}
+                            </div>
+                          )}
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div
+                              style={{
+                                fontWeight: 600,
+                                fontSize: '0.75rem',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {refItem.title}
+                            </div>
+                            <div style={{ fontSize: '0.67rem', opacity: 0.8, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                              <ExternalLink size={10} /> Open media
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
                   )}
 
                   <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.body}</div>
@@ -400,38 +414,55 @@ export function MiniChatWidget({
           {/* Composer */}
           <div style={{ padding: '8px 10px', borderTop: '1px solid var(--border)', background: 'var(--bg-card)' }}>
             {error && <div style={{ color: '#fca5a5', fontSize: '0.74rem', marginBottom: 4 }}>{error}</div>}
-            {pendingRefItem && (
+            {pendingRefItems.length > 0 && (
               <div
                 style={{
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  padding: '5px 8px',
+                  flexWrap: 'wrap',
+                  gap: 6,
                   marginBottom: 6,
-                  borderRadius: 8,
-                  background: 'var(--bg-elevated)',
-                  borderLeft: '3px solid var(--accent)',
-                  fontSize: '0.75rem',
+                  maxHeight: 92,
+                  overflowY: 'auto',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                  {pendingRefItem.kind === 'image' ? (
-                    <img
-                      src={pendingRefItem.url}
-                      alt={pendingRefItem.title}
-                      style={{ width: 26, height: 26, borderRadius: 5, objectFit: 'cover', flexShrink: 0 }}
-                    />
-                  ) : (
-                    <FileText size={16} color="var(--accent-text)" />
-                  )}
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>
-                    Ref: {pendingRefItem.title}
-                  </span>
-                </div>
-                <button type="button" className="btn btn-sm" style={{ padding: '2px 5px' }} onClick={onClearRefItem}>
-                  <X size={12} />
-                </button>
+                {pendingRefItems.map((it) => (
+                  <div
+                    key={it.id}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      padding: '4px 7px',
+                      borderRadius: 8,
+                      background: 'var(--bg-elevated)',
+                      borderLeft: '3px solid var(--accent)',
+                      fontSize: '0.72rem',
+                      maxWidth: '100%',
+                    }}
+                  >
+                    {it.kind === 'image' ? (
+                      <img
+                        src={it.url}
+                        alt={it.title}
+                        style={{ width: 20, height: 20, borderRadius: 4, objectFit: 'cover', flexShrink: 0 }}
+                      />
+                    ) : (
+                      <FileText size={13} color="var(--accent-text)" style={{ flexShrink: 0 }} />
+                    )}
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 130, fontWeight: 600 }}>
+                      {it.title}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ padding: '1px 4px' }}
+                      onClick={() => onRemoveRefItem(it.id)}
+                      title="Remove reference"
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
 

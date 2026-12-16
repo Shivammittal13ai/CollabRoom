@@ -456,7 +456,10 @@ export const api = {
       msgType?: 'text' | 'gif' | 'sticker' | 'image' | 'video' | 'file' | 'audio' | 'call';
       mediaUrl?: string;
       replyTo?: { id: string; sender: string; body: string } | null;
-      refItem?: { id: string; title: string; kind: 'image' | 'video' | 'audio' | 'file'; url: string; thumbUrl?: string | null } | null;
+      refItem?:
+        | { id: string; title: string; kind: 'image' | 'video' | 'audio' | 'file'; url: string; thumbUrl?: string | null }
+        | Array<{ id: string; title: string; kind: 'image' | 'video' | 'audio' | 'file'; url: string; thumbUrl?: string | null }>
+        | null;
     }
   ) {
     return request<ChatMessage>(

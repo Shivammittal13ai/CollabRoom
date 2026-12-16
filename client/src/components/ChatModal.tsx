@@ -37,7 +37,7 @@ import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
 import type { ChatMessage, MemberRole, PresenceMember, RoomItem, RoomMember } from '../types';
 import { Modal } from './Modal';
-import { parseRefItem } from './MiniChatWidget';
+import { parseRefItems } from './MiniChatWidget';
 import type { ActiveCallRequest } from './VoiceCallOverlay';
 
 interface ChatModalProps {
@@ -952,75 +952,79 @@ export function ChatModal({
                       )}
 
                       {(() => {
-                        const refItem = parseRefItem(m.ref_item);
-                        if (!refItem) return null;
+                        const refItems = parseRefItems(m.ref_item);
+                        if (refItems.length === 0) return null;
                         return (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onOpenMediaRef?.(refItem.id);
-                            }}
-                            style={{
-                              width: '100%',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 8,
-                              padding: 6,
-                              marginBottom: 6,
-                              borderRadius: 8,
-                              border: '1px solid rgba(255,255,255,0.2)',
-                              background: isMe ? 'rgba(0,0,0,0.2)' : 'var(--bg-elevated)',
-                              color: 'inherit',
-                              cursor: 'pointer',
-                              textAlign: 'left',
-                            }}
-                          >
-                            {refItem.kind === 'image' ? (
-                              <img
-                                src={refItem.url}
-                                alt={refItem.title}
-                                style={{ width: 38, height: 38, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
-                              />
-                            ) : refItem.kind === 'video' && refItem.thumbUrl ? (
-                              <img
-                                src={refItem.thumbUrl}
-                                alt={refItem.title}
-                                style={{ width: 38, height: 38, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
-                              />
-                            ) : (
-                              <div
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 6 }}>
+                            {refItems.map((refItem) => (
+                              <button
+                                key={refItem.id}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenMediaRef?.(refItem.id);
+                                }}
                                 style={{
-                                  width: 38,
-                                  height: 38,
-                                  borderRadius: 6,
-                                  background: 'rgba(255,255,255,0.1)',
+                                  width: '100%',
                                   display: 'flex',
                                   alignItems: 'center',
-                                  justifyContent: 'center',
-                                  flexShrink: 0,
+                                  gap: 8,
+                                  padding: 6,
+                                  borderRadius: 8,
+                                  border: '1px solid rgba(255,255,255,0.2)',
+                                  background: isMe ? 'rgba(0,0,0,0.2)' : 'var(--bg-elevated)',
+                                  color: 'inherit',
+                                  cursor: 'pointer',
+                                  textAlign: 'left',
                                 }}
                               >
-                                {refItem.kind === 'video' ? <Film size={17} /> : <FileText size={17} />}
-                              </div>
-                            )}
-                            <div style={{ minWidth: 0, flex: 1 }}>
-                              <div
-                                style={{
-                                  fontWeight: 600,
-                                  fontSize: '0.78rem',
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                  whiteSpace: 'nowrap',
-                                }}
-                              >
-                                {refItem.title}
-                              </div>
-                              <div style={{ fontSize: '0.68rem', opacity: 0.82, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                <ExternalLink size={10} /> Open media
-                              </div>
-                            </div>
-                          </button>
+                                {refItem.kind === 'image' ? (
+                                  <img
+                                    src={refItem.url}
+                                    alt={refItem.title}
+                                    style={{ width: 38, height: 38, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
+                                  />
+                                ) : refItem.kind === 'video' && refItem.thumbUrl ? (
+                                  <img
+                                    src={refItem.thumbUrl}
+                                    alt={refItem.title}
+                                    style={{ width: 38, height: 38, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
+                                  />
+                                ) : (
+                                  <div
+                                    style={{
+                                      width: 38,
+                                      height: 38,
+                                      borderRadius: 6,
+                                      background: 'rgba(255,255,255,0.1)',
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    {refItem.kind === 'video' ? <Film size={17} /> : <FileText size={17} />}
+                                  </div>
+                                )}
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div
+                                    style={{
+                                      fontWeight: 600,
+                                      fontSize: '0.78rem',
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                  >
+                                    {refItem.title}
+                                  </div>
+                                  <div style={{ fontSize: '0.68rem', opacity: 0.82, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                                    <ExternalLink size={10} /> Open media
+                                  </div>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
                         );
                       })()}
 

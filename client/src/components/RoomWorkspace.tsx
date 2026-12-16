@@ -157,10 +157,10 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
   const [showChat, setShowChat] = useState(false);
   const [chatChannel, setChatChannel] = useState<string>('group');
   const [mediaMenu, setMediaMenu] = useState<{ item: RoomItem; x: number; y: number } | null>(null);
-  const [miniChat, setMiniChat] = useState<{ open: boolean; channel: string; refItem: RoomItem | null }>({
+  const [miniChat, setMiniChat] = useState<{ open: boolean; channel: string; refItems: RoomItem[] }>({
     open: false,
     channel: 'group',
-    refItem: null,
+    refItems: [],
   });
   const [returnToChat, setReturnToChat] = useState<{ source: 'mini' | 'full'; channel: string } | null>(null);
   const [outgoingCall, setOutgoingCall] = useState<ActiveCallRequest | null>(null);
@@ -1279,6 +1279,19 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
                 <button type="button" className="btn btn-sm" onClick={clearSelection}>
                   Clear
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const firstSelected = items.find((it) => selectedIds.has(it.id));
+                    if (!firstSelected) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setMediaMenu({ item: firstSelected, x: rect.left, y: rect.bottom + 6 });
+                  }}
+                >
+                  <MessageCircle size={14} /> Discuss in Chat ({selectedIds.size})
+                </button>
                 <a
                   href={zipSelectedUrl}
                   className="btn btn-sm btn-primary"
@@ -1467,108 +1480,114 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
         onBackToChat={returnToChat ? handleBackToChat : undefined}
       />
 
-      {/* Left-Click Media Reference Menu */}
-      {mediaMenu && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          style={{
-            position: 'fixed',
-            left: Math.min(mediaMenu.x, window.innerWidth - 240),
-            top: Math.min(mediaMenu.y, window.innerHeight - 280),
-            zIndex: 980,
-            width: 226,
-            background: 'var(--bg-elevated)',
-            border: '1px solid var(--border-strong)',
-            borderRadius: 12,
-            boxShadow: '0 16px 42px rgba(0, 0, 0, 0.55)',
-            padding: 6,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 2,
-          }}
-        >
+      {/* Left-Click Media Reference Menu (Single or Multi-Selected) */}
+      {mediaMenu && (() => {
+        const useSelection = selectedIds.size > 1 && selectedIds.has(mediaMenu.item.id);
+        const targetItems = useSelection
+          ? items.filter((it) => selectedIds.has(it.id))
+          : [mediaMenu.item];
+        return (
           <div
+            onClick={(e) => e.stopPropagation()}
             style={{
-              padding: '4px 8px 6px',
-              fontSize: '0.73rem',
-              color: 'var(--text-muted)',
-              borderBottom: '1px solid var(--border)',
-              marginBottom: 4,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
+              position: 'fixed',
+              left: Math.min(mediaMenu.x, window.innerWidth - 240),
+              top: Math.min(mediaMenu.y, window.innerHeight - 280),
+              zIndex: 980,
+              width: 232,
+              background: 'var(--bg-elevated)',
+              border: '1px solid var(--border-strong)',
+              borderRadius: 12,
+              boxShadow: '0 16px 42px rgba(0, 0, 0, 0.55)',
+              padding: 6,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 2,
             }}
           >
-            {mediaMenu.item.title}
-          </div>
-          <button
-            type="button"
-            className="nav-item"
-            onClick={() => {
-              const target = mediaMenu.item;
-              setMediaMenu(null);
-              setReturnToChat(null);
-              setActiveItemId(target.id);
-            }}
-          >
-            <span className="nav-item-left">
-              <Edit3 size={14} />
-              <span>Open / Edit Media</span>
-            </span>
-          </button>
+            <div
+              style={{
+                padding: '4px 8px 6px',
+                fontSize: '0.73rem',
+                color: 'var(--text-muted)',
+                borderBottom: '1px solid var(--border)',
+                marginBottom: 4,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {useSelection ? `${targetItems.length} selected items` : mediaMenu.item.title}
+            </div>
+            {!useSelection && (
+              <button
+                type="button"
+                className="nav-item"
+                onClick={() => {
+                  const target = mediaMenu.item;
+                  setMediaMenu(null);
+                  setReturnToChat(null);
+                  setActiveItemId(target.id);
+                }}
+              >
+                <span className="nav-item-left">
+                  <Edit3 size={14} />
+                  <span>Open / Edit Media</span>
+                </span>
+              </button>
+            )}
 
-          <div className="sidebar-section-title" style={{ padding: '6px 8px 2px', fontSize: '0.68rem' }}>
-            Discuss in Mini Chat
-          </div>
-          <button
-            type="button"
-            className="nav-item"
-            onClick={() => {
-              const target = mediaMenu.item;
-              setMediaMenu(null);
-              setShowChat(false);
-              setMiniChat({ open: true, channel: 'group', refItem: target });
-            }}
-          >
-            <span className="nav-item-left">
-              <Hash size={14} color="var(--accent-text)" />
-              <span>Group Chat</span>
-            </span>
-          </button>
-
-          {chatPeers.map((peer) => (
+            <div className="sidebar-section-title" style={{ padding: '6px 8px 2px', fontSize: '0.68rem' }}>
+              {useSelection ? `Discuss ${targetItems.length} Items in Mini Chat` : 'Discuss in Mini Chat'}
+            </div>
             <button
-              key={peer.name}
               type="button"
               className="nav-item"
               onClick={() => {
-                const target = mediaMenu.item;
                 setMediaMenu(null);
                 setShowChat(false);
-                setMiniChat({ open: true, channel: peer.name, refItem: target });
+                setMiniChat({ open: true, channel: 'group', refItems: targetItems });
               }}
             >
               <span className="nav-item-left">
-                <span
-                  className="online-dot"
-                  style={{
-                    background: peer.online ? 'var(--success)' : 'var(--text-muted)',
-                    opacity: peer.online ? 1 : 0.4,
-                  }}
-                />
-                {peer.avatar && (
-                  <img
-                    src={peer.avatar}
-                    alt={peer.name}
-                    style={{ width: 18, height: 18, borderRadius: '50%', objectFit: 'cover' }}
-                  />
-                )}
-                <span>{peer.name}</span>
+                <Hash size={14} color="var(--accent-text)" />
+                <span>Group Chat</span>
               </span>
             </button>
-          ))}
-        </div>
-      )}
+
+            {chatPeers.map((peer) => (
+              <button
+                key={peer.name}
+                type="button"
+                className="nav-item"
+                onClick={() => {
+                  setMediaMenu(null);
+                  setShowChat(false);
+                  setMiniChat({ open: true, channel: peer.name, refItems: targetItems });
+                }}
+              >
+                <span className="nav-item-left">
+                  <span
+                    className="online-dot"
+                    style={{
+                      background: peer.online ? 'var(--success)' : 'var(--text-muted)',
+                      opacity: peer.online ? 1 : 0.4,
+                    }}
+                  />
+                  {peer.avatar && (
+                    <img
+                      src={peer.avatar}
+                      alt={peer.name}
+                      style={{ width: 18, height: 18, borderRadius: '50%', objectFit: 'cover' }}
+                    />
+                  )}
+                  <span>{peer.name}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        );
+      })()}
 
       {room && myRole === 'admin' && (
         <AdminModal
@@ -1986,7 +2005,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
 
       <MiniChatWidget
         open={miniChat.open}
-        onClose={() => setMiniChat((prev) => ({ ...prev, open: false, refItem: null }))}
+        onClose={() => setMiniChat((prev) => ({ ...prev, open: false, refItems: [] }))}
         onExpandToFull={() => {
           const ch = miniChat.channel;
           setMiniChat((prev) => ({ ...prev, open: false }));
@@ -1998,8 +2017,11 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
         messages={messages}
         members={roomMembers}
         onlineMembers={onlineMembers}
-        pendingRefItem={miniChat.refItem}
-        onClearRefItem={() => setMiniChat((prev) => ({ ...prev, refItem: null }))}
+        pendingRefItems={miniChat.refItems}
+        onRemoveRefItem={(id) =>
+          setMiniChat((prev) => ({ ...prev, refItems: prev.refItems.filter((it) => it.id !== id) }))
+        }
+        onClearRefItems={() => setMiniChat((prev) => ({ ...prev, refItems: [] }))}
         onOpenMediaRef={(itemId) => openMediaFromChat(itemId, 'mini', miniChat.channel)}
       />
 

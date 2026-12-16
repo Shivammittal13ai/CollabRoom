@@ -154,7 +154,7 @@ export interface ChatMessage {
   reply_to_body?: string | null;
   pinned?: number | boolean;
   starred_by?: string | string[];
-  ref_item?: string | ChatRefItem | null;
+  ref_item?: string | ChatRefItem | ChatRefItem[] | null;
   created_at: number;
 }
 
