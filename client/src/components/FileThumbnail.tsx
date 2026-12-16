@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { readSheet } from 'read-excel-file/browser';
-import { FileArchive, FileCode, FileSpreadsheet, FileText, Music, Pause, Play, Presentation, Repeat } from 'lucide-react';
+import { FileArchive, FileCode, FileSpreadsheet, FileText, Music, Pause, Play, Presentation, Repeat, RotateCcw, RotateCw, Volume2, VolumeX } from 'lucide-react';
 
 interface FileThumbnailProps {
   url: string;
@@ -61,7 +61,17 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [audioSpeed, setAudioSpeed] = useState(1);
   const [audioLoop, setAudioLoop] = useState(false);
+  const [audioTime, setAudioTime] = useState(0);
+  const [audioDuration, setAudioDuration] = useState(0);
+  const [audioMuted, setAudioMuted] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const fmtSec = (sec: number) => {
+    if (!Number.isFinite(sec) || sec < 0) return '0:00';
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${m}:${s.toString().padStart(2, '0')}`;
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -312,87 +322,258 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
   // Interactive Audio Player (MP3, WAV, OGG, M4A, FLAC)
   if (isAudio) {
     if (mode === 'full') {
+      const progressPct = audioDuration > 0 ? Math.min(100, (audioTime / audioDuration) * 100) : 0;
       return (
         <div
           style={{
             width: '100%',
             height: '100%',
-            background: 'linear-gradient(145deg, #3b0764, #5b21b6)',
+            background: 'radial-gradient(circle at 20% 20%, #7c3aed 0%, #3b0764 55%, #1e1b4b 100%)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: 16,
             padding: 20,
             color: '#fff',
           }}
         >
-          <div
-            style={{
-              width: 68,
-              height: 68,
-              borderRadius: 18,
-              background: 'rgba(255, 255, 255, 0.14)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              border: '1px solid rgba(255, 255, 255, 0.25)',
-            }}
-          >
-            <Music size={34} color="#fff" />
-          </div>
-          <div style={{ textAlign: 'center', maxWidth: '90%' }}>
-            <div style={{ fontWeight: 700, fontSize: '0.92rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {fileName}
-            </div>
-            <div style={{ fontSize: '0.74rem', color: '#ddd6fe', marginTop: 2 }}>{ext} Audio</div>
-          </div>
           <audio
             ref={audioRef}
-            controls
             loop={audioLoop}
+            muted={audioMuted}
             preload="metadata"
             src={url}
             onPlay={() => setAudioPlaying(true)}
             onPause={() => setAudioPlaying(false)}
             onEnded={() => setAudioPlaying(false)}
-            style={{ width: '100%', maxWidth: 420 }}
+            onLoadedMetadata={() => {
+              if (audioRef.current) setAudioDuration(audioRef.current.duration || 0);
+            }}
+            onTimeUpdate={() => {
+              if (audioRef.current) setAudioTime(audioRef.current.currentTime || 0);
+            }}
           />
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
-            {[0.75, 1, 1.25, 1.5, 2].map((rate) => (
-              <button
-                key={rate}
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setAudioSpeed(rate);
-                  if (audioRef.current) audioRef.current.playbackRate = rate;
-                }}
+
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 420,
+              background: 'rgba(15, 10, 35, 0.45)',
+              backdropFilter: 'blur(16px)',
+              border: '1px solid rgba(255, 255, 255, 0.16)',
+              borderRadius: 20,
+              padding: '20px 22px',
+              boxShadow: '0 20px 45px rgba(0, 0, 0, 0.45)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+            }}
+          >
+            {/* Top Track Info */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <div
                 style={{
-                  padding: '3px 9px',
-                  fontSize: '0.74rem',
-                  background: audioSpeed === rate ? '#fff' : 'rgba(255,255,255,0.14)',
-                  color: audioSpeed === rate ? '#3b0764' : '#fff',
-                  borderColor: 'rgba(255,255,255,0.25)',
+                  width: 56,
+                  height: 56,
+                  borderRadius: 16,
+                  background: 'linear-gradient(135deg, #a855f7, #6366f1)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: audioPlaying ? '0 0 24px rgba(168, 85, 247, 0.7)' : '0 6px 16px rgba(0,0,0,0.3)',
+                  flexShrink: 0,
+                  transition: 'box-shadow 0.3s ease',
                 }}
               >
-                {rate}x
+                <Music size={26} color="#fff" />
+              </div>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div
+                  style={{
+                    fontWeight: 700,
+                    fontSize: '0.94rem',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {fileName}
+                </div>
+                <div style={{ fontSize: '0.74rem', color: '#c4b5fd', marginTop: 3 }}>
+                  {ext} Audio {audioPlaying ? '· Playing' : ''}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAudioMuted((m) => !m)}
+                title={audioMuted ? 'Unmute' : 'Mute'}
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: '50%',
+                  border: '1px solid rgba(255,255,255,0.2)',
+                  background: 'rgba(255,255,255,0.1)',
+                  color: '#fff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                {audioMuted ? <VolumeX size={15} color="#fca5a5" /> : <Volume2 size={15} />}
               </button>
-            ))}
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => setAudioLoop((l) => !l)}
-              style={{
-                padding: '3px 9px',
-                fontSize: '0.74rem',
-                background: audioLoop ? '#22c55e' : 'rgba(255,255,255,0.14)',
-                color: '#fff',
-                borderColor: 'rgba(255,255,255,0.25)',
-              }}
-            >
-              <Repeat size={12} /> Loop
-            </button>
+            </div>
+
+            {/* Custom Progress / Seek Bar */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <input
+                type="range"
+                min={0}
+                max={audioDuration || 100}
+                step={0.1}
+                value={audioTime}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setAudioTime(val);
+                  if (audioRef.current) audioRef.current.currentTime = val;
+                }}
+                style={{
+                  width: '100%',
+                  height: 6,
+                  borderRadius: 999,
+                  appearance: 'none',
+                  WebkitAppearance: 'none',
+                  background: `linear-gradient(to right, #c084fc ${progressPct}%, rgba(255,255,255,0.18) ${progressPct}%)`,
+                  cursor: 'pointer',
+                  accentColor: '#fff',
+                }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: '#ddd6fe' }}>
+                <span>{fmtSec(audioTime)}</span>
+                <span>{fmtSec(audioDuration)}</span>
+              </div>
+            </div>
+
+            {/* Main Transport Controls */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (audioRef.current) audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - 10);
+                }}
+                title="Back 10s"
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: 999,
+                  border: '1px solid rgba(255,255,255,0.18)',
+                  background: 'rgba(255,255,255,0.08)',
+                  color: '#fff',
+                  fontSize: '0.74rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  cursor: 'pointer',
+                }}
+              >
+                <RotateCcw size={13} /> 10s
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const el = audioRef.current;
+                  if (!el) return;
+                  if (el.paused) el.play().catch(() => {});
+                  else el.pause();
+                }}
+                title={audioPlaying ? 'Pause' : 'Play'}
+                style={{
+                  width: 50,
+                  height: 50,
+                  borderRadius: '50%',
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #ffffff, #e9d5ff)',
+                  color: '#3b0764',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  boxShadow: '0 8px 24px rgba(168, 85, 247, 0.5)',
+                }}
+              >
+                {audioPlaying ? <Pause size={22} /> : <Play size={22} style={{ marginLeft: 2 }} />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (audioRef.current) {
+                    audioRef.current.currentTime = Math.min(audioDuration || Infinity, audioRef.current.currentTime + 10);
+                  }
+                }}
+                title="Forward 10s"
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: 999,
+                  border: '1px solid rgba(255,255,255,0.18)',
+                  background: 'rgba(255,255,255,0.08)',
+                  color: '#fff',
+                  fontSize: '0.74rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  cursor: 'pointer',
+                }}
+              >
+                10s <RotateCw size={13} />
+              </button>
+            </div>
+
+            {/* Speed & Loop Pills */}
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center', paddingTop: 2 }}>
+              {[0.75, 1, 1.25, 1.5, 2].map((rate) => (
+                <button
+                  key={rate}
+                  type="button"
+                  onClick={() => {
+                    setAudioSpeed(rate);
+                    if (audioRef.current) audioRef.current.playbackRate = rate;
+                  }}
+                  style={{
+                    padding: '3px 9px',
+                    borderRadius: 999,
+                    border: '1px solid rgba(255,255,255,0.2)',
+                    fontSize: '0.72rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    background: audioSpeed === rate ? '#fff' : 'rgba(255,255,255,0.1)',
+                    color: audioSpeed === rate ? '#3b0764' : '#e9d5ff',
+                  }}
+                >
+                  {rate}x
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setAudioLoop((l) => !l)}
+                style={{
+                  padding: '3px 10px',
+                  borderRadius: 999,
+                  border: '1px solid rgba(255,255,255,0.2)',
+                  fontSize: '0.72rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  background: audioLoop ? '#22c55e' : 'rgba(255,255,255,0.1)',
+                  color: '#fff',
+                }}
+              >
+                <Repeat size={12} /> Loop
+              </button>
+            </div>
           </div>
         </div>
       );
