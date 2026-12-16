@@ -142,6 +142,17 @@ const SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS idx_invites_room ON invites(room_code);
   CREATE INDEX IF NOT EXISTS idx_activities_room ON activities(room_code);
   CREATE INDEX IF NOT EXISTS idx_messages_room ON messages(room_code);
+
+  CREATE TABLE IF NOT EXISTS room_edit_requests (
+    id TEXT PRIMARY KEY,
+    room_code TEXT NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
+    requested_by TEXT NOT NULL,
+    new_name TEXT,
+    new_avatar_url TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_room_edit_req_room ON room_edit_requests(room_code);
 `;
 
 export async function initDb() {

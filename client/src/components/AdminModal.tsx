@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Cloud, Copy, Plus, Shield, Ticket, Trash2, Users, X } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
-import type { CloudStatus, InviteLink, MemberRole, Room, RoomMember, StorageMode } from '../types';
+import type { CloudStatus, InviteLink, MemberRole, Room, RoomEditRequest, RoomMember, StorageMode } from '../types';
 import { Modal } from './Modal';
 
 interface AdminModalProps {
@@ -9,6 +9,7 @@ interface AdminModalProps {
   onClose: () => void;
   room: Room;
   members: RoomMember[];
+  roomEditRequests: RoomEditRequest[];
   cloudStatus: CloudStatus | null;
   auth: AuthContext;
   onSettingsUpdated: (settings: {
@@ -18,6 +19,8 @@ interface AdminModalProps {
     cloudStatus: CloudStatus;
   }) => void;
   onMembersUpdated: (members: RoomMember[]) => void;
+  onEditRequestsUpdated: (list: RoomEditRequest[]) => void;
+  onRoomProfileUpdated: (profile: { name: string; avatarUrl: string | null }) => void;
   onRoomDeleted: () => void;
 }
 
@@ -26,10 +29,13 @@ export function AdminModal({
   onClose,
   room,
   members,
+  roomEditRequests,
   cloudStatus,
   auth,
   onSettingsUpdated,
   onMembersUpdated,
+  onEditRequestsUpdated,
+  onRoomProfileUpdated,
   onRoomDeleted,
 }: AdminModalProps) {
   const [invites, setInvites] = useState<InviteLink[]>([]);
@@ -165,6 +171,94 @@ export function AdminModal({
 
           {/* Left: Moderation, Roles, Cloud Storage */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {roomEditRequests.length > 0 && (
+              <div
+                className="editor-controls"
+                style={{
+                  flexDirection: 'column',
+                  alignItems: 'stretch',
+                  gap: 8,
+                  borderColor: 'var(--accent)',
+                  background: 'rgba(99, 102, 241, 0.08)',
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--accent-text)' }}>
+                  Pending Room Name / Photo Requests ({roomEditRequests.length})
+                </div>
+                {roomEditRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      background: 'var(--bg-card)',
+                      border: '1px solid var(--border)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                      {req.new_avatar_url && (
+                        <img
+                          src={req.new_avatar_url}
+                          alt="Proposed room"
+                          style={{ width: 32, height: 32, borderRadius: 8, objectFit: 'cover', flexShrink: 0 }}
+                        />
+                      )}
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+                          {req.requested_by}
+                        </div>
+                        <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {req.new_name ? `Rename → "${req.new_name}"` : 'New room photo'}
+                          {req.new_name && req.new_avatar_url ? ' + photo' : ''}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        style={{ padding: '4px 8px' }}
+                        onClick={async () => {
+                          setError('');
+                          try {
+                            const res = await api.approveRoomEditRequest(room.code, req.id, auth);
+                            onRoomProfileUpdated(res.room);
+                            onEditRequestsUpdated(res.pendingList);
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : 'Failed to approve');
+                          }
+                        }}
+                        title="Approve"
+                      >
+                        <Check size={13} /> Approve
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger"
+                        style={{ padding: '4px 8px' }}
+                        onClick={async () => {
+                          setError('');
+                          try {
+                            const res = await api.rejectRoomEditRequest(room.code, req.id, auth);
+                            onEditRequestsUpdated(res.pendingList);
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : 'Failed to reject');
+                          }
+                        }}
+                        title="Reject"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="editor-controls" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
               <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>Moderation &amp; Defaults</div>
               <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.85rem', cursor: 'pointer' }}>

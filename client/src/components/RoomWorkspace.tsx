@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
+import { resizeImageToAvatarDataUrl } from '../lib/avatar';
 import { enqueueOfflineUpload, getOfflineQueue, removeOfflineUpload } from '../lib/offlineQueue';
 import { getSocket } from '../lib/socket';
 import { getDisplayTags } from '../lib/smartTags';
@@ -44,6 +45,7 @@ import type {
   MemberRole,
   PresenceMember,
   Room,
+  RoomEditRequest,
   RoomItem,
   RoomMember,
   SavedSession,
@@ -143,6 +145,11 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
   const [incomingComment, setIncomingComment] = useState<Comment | null>(null);
 
   const [showAdmin, setShowAdmin] = useState(false);
+  const [roomEditRequests, setRoomEditRequests] = useState<RoomEditRequest[]>([]);
+  const [showRoomProfile, setShowRoomProfile] = useState(false);
+  const [editRoomName, setEditRoomName] = useState('');
+  const [editRoomAvatar, setEditRoomAvatar] = useState<string | null>(null);
+  const [savingRoomProfile, setSavingRoomProfile] = useState(false);
   const [showSlideshow, setShowSlideshow] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
   const [showChat, setShowChat] = useState(false);
@@ -311,6 +318,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
         setFolders(data.folders);
         setItems(data.items);
         setActivities(data.activities || []);
+        setRoomEditRequests(data.roomEditRequests || []);
         setCloudStatus(data.cloudStatus || null);
       })
       .catch((err) => {
@@ -443,6 +451,16 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       alert(`Room ${code} was deleted by ${deletedBy || 'Admin'}.`);
       onRoomDeleted(code);
     };
+    const onRoomUpdated = ({ name, avatarUrl }: { name: string; avatarUrl: string | null }) => {
+      setRoom((prev) => (prev ? { ...prev, name, avatarUrl } : prev));
+      showToast(`Room updated: ${name}`);
+    };
+    const onEditRequestsUpdated = (list: RoomEditRequest[]) => {
+      setRoomEditRequests(list);
+      if (list.length > 0 && myRole === 'admin') {
+        showToast('New room name/photo update request pending approval');
+      }
+    };
 
     socket.on('connect', joinRoom);
     socket.on('room:presence', onPresence);
@@ -461,6 +479,8 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
     socket.on('chat:message_updated', onChatUpdated);
     socket.on('chat:message_deleted', onChatDeleted);
     socket.on('room:deleted', onRoomDeletedEvent);
+    socket.on('room:updated', onRoomUpdated);
+    socket.on('room:edit_requests_updated', onEditRequestsUpdated);
 
     return () => {
       mounted = false;
@@ -481,6 +501,8 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       socket.off('chat:message_updated', onChatUpdated);
       socket.off('chat:message_deleted', onChatDeleted);
       socket.off('room:deleted', onRoomDeletedEvent);
+      socket.off('room:updated', onRoomUpdated);
+      socket.off('room:edit_requests_updated', onEditRequestsUpdated);
     };
   }, [session.code, session.memberName, auth, showToast]);
 
@@ -929,6 +951,19 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
               />
             )}
             <h2 style={{ margin: 0, fontSize: '1.15rem' }}>{room?.name || session.name}</h2>
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ padding: '4px 7px' }}
+              title={myRole === 'admin' ? 'Edit room name & photo' : 'Request room rename or photo update (requires Admin approval)'}
+              onClick={() => {
+                setEditRoomName(room?.name || session.name);
+                setEditRoomAvatar(room?.avatarUrl || null);
+                setShowRoomProfile(true);
+              }}
+            >
+              <Edit3 size={13} />
+            </button>
             <span className="room-code-pill">
               Code: {session.code}
               <button
@@ -978,7 +1013,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
             {myRole === 'admin' && (
               <>
                 <button type="button" className="btn btn-sm btn-primary" onClick={() => setShowAdmin(true)}>
-                  <Shield size={14} /> Admin
+                  <Shield size={14} /> Admin{roomEditRequests.length > 0 ? ` (${roomEditRequests.length})` : ''}
                 </button>
                 <button
                   type="button"
@@ -1503,6 +1538,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
           onClose={() => setShowAdmin(false)}
           room={room}
           members={roomMembers}
+          roomEditRequests={roomEditRequests}
           cloudStatus={cloudStatus}
           auth={auth}
           onSettingsUpdated={(s) => {
@@ -1510,9 +1546,145 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
             setCloudStatus(s.cloudStatus);
           }}
           onMembersUpdated={setRoomMembers}
+          onEditRequestsUpdated={setRoomEditRequests}
+          onRoomProfileUpdated={({ name, avatarUrl }) => {
+            setRoom((prev) => (prev ? { ...prev, name, avatarUrl } : prev));
+          }}
           onRoomDeleted={() => onRoomDeleted(room.code)}
         />
       )}
+
+      <Modal open={showRoomProfile} onClose={() => setShowRoomProfile(false)} labelledBy="room-profile-title">
+        <div className="modal-shell" style={{ maxWidth: 440, margin: '0 auto' }}>
+          <div className="modal-header">
+            <h1 id="room-profile-title" style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Edit3 size={17} color="var(--accent)" /> Edit Room Name &amp; Photo
+            </h1>
+            <button type="button" className="btn btn-sm" onClick={() => setShowRoomProfile(false)} aria-label="Close">
+              <X size={16} />
+            </button>
+          </div>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingRoomProfile(true);
+              setError('');
+              try {
+                const res = await api.updateRoomProfile(
+                  session.code,
+                  { name: editRoomName.trim(), avatarUrl: editRoomAvatar },
+                  auth
+                );
+                if (res.applied && res.room) {
+                  setRoom((prev) => (prev ? { ...prev, name: res.room!.name, avatarUrl: res.room!.avatarUrl } : prev));
+                  showToast('Room name & photo updated!');
+                } else {
+                  showToast('Request sent! Waiting for Admin/Creator approval.');
+                }
+                setShowRoomProfile(false);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Failed to update room');
+              } finally {
+                setSavingRoomProfile(false);
+              }
+            }}
+            style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}
+          >
+            {myRole !== 'admin' && (
+              <div
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  background: 'rgba(99, 102, 241, 0.12)',
+                  border: '1px solid rgba(99, 102, 241, 0.35)',
+                  fontSize: '0.78rem',
+                  color: 'var(--accent-text)',
+                }}
+              >
+                Changes will only appear after the Room Creator / Admin approves your request.
+              </div>
+            )}
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <label style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 12 }}>
+                {editRoomAvatar ? (
+                  <img
+                    src={editRoomAvatar}
+                    alt="Room avatar"
+                    style={{ width: 56, height: 56, borderRadius: 14, objectFit: 'cover', border: '1px solid var(--border-strong)' }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      width: 56,
+                      height: 56,
+                      borderRadius: 14,
+                      background: 'var(--bg-card)',
+                      border: '1px dashed var(--border-strong)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    <ImageIcon size={22} />
+                  </div>
+                )}
+                <input
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const dataUrl = await resizeImageToAvatarDataUrl(file, 160).catch(() => null);
+                    if (dataUrl) setEditRoomAvatar(dataUrl);
+                    e.target.value = '';
+                  }}
+                />
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.86rem' }}>Room Profile Photo</div>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--accent-text)' }}>Click to upload / change</div>
+                </div>
+              </label>
+              {editRoomAvatar && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ marginLeft: 'auto' }}
+                  onClick={() => setEditRoomAvatar(null)}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label htmlFor="edit-room-name-input">Room Name</label>
+              <input
+                id="edit-room-name-input"
+                className="input"
+                value={editRoomName}
+                onChange={(e) => setEditRoomName(e.target.value)}
+                required
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn btn-sm" onClick={() => setShowRoomProfile(false)}>
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-sm btn-primary" disabled={savingRoomProfile}>
+                {savingRoomProfile
+                  ? 'Saving...'
+                  : myRole === 'admin'
+                    ? 'Save Changes'
+                    : 'Submit for Approval'}
+              </button>
+            </div>
+          </form>
+        </div>
+      </Modal>
 
       <SlideshowModal
         open={showSlideshow}

@@ -8,6 +8,7 @@ import type {
   ItemVersion,
   MemberRole,
   Room,
+  RoomEditRequest,
   RoomItem,
   RoomMember,
   StorageMode,
@@ -85,8 +86,41 @@ export const api = {
       folders: Folder[];
       items: RoomItem[];
       activities: ActivityEntry[];
+      roomEditRequests?: RoomEditRequest[];
       cloudStatus: CloudStatus;
     }>(`/api/rooms/${encodeURIComponent(code)}`, {}, auth);
+  },
+
+  updateRoomProfile(
+    code: string,
+    payload: { name?: string; avatarUrl?: string | null },
+    auth: AuthContext
+  ) {
+    return request<{ applied: boolean; pending: boolean; room?: { name: string; avatarUrl: string | null } }>(
+      `/api/rooms/${encodeURIComponent(code)}/profile`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      auth
+    );
+  },
+
+  approveRoomEditRequest(code: string, reqId: string, auth: AuthContext) {
+    return request<{ ok: boolean; room: { name: string; avatarUrl: string | null }; pendingList: RoomEditRequest[] }>(
+      `/api/rooms/${encodeURIComponent(code)}/edit-requests/${encodeURIComponent(reqId)}/approve`,
+      { method: 'POST' },
+      auth
+    );
+  },
+
+  rejectRoomEditRequest(code: string, reqId: string, auth: AuthContext) {
+    return request<{ ok: boolean; pendingList: RoomEditRequest[] }>(
+      `/api/rooms/${encodeURIComponent(code)}/edit-requests/${encodeURIComponent(reqId)}/reject`,
+      { method: 'POST' },
+      auth
+    );
   },
 
   deleteRoom(code: string, auth: AuthContext) {

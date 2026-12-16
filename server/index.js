@@ -450,25 +450,129 @@ app.get('/api/rooms/:code', verifyRoomAccess, async (req, res) => {
   const members = await db.all('SELECT * FROM room_members WHERE room_code = ? ORDER BY joined_at ASC', code);
   const activities = await db.all('SELECT * FROM activities WHERE room_code = ? ORDER BY created_at DESC LIMIT 60', code);
 
-  res.json({
-    room: {
-      code,
-      name,
-      hasPasscode: Boolean(passcode_hash),
-      createdBy: created_by,
-      requireApproval: Boolean(require_approval),
-      defaultRole: default_role,
-      storageMode: storage_mode || 'local',
-      avatarUrl: avatar_url || null,
-      createdAt: created_at,
-    },
-    myRole: req.memberRole,
-    members,
-    folders,
-    items: visibleItems,
-    activities,
-    cloudStatus: getCloudConfigStatus(),
+    const roomEditRequests =
+      req.memberRole === 'admin'
+        ? await db.all(
+            "SELECT * FROM room_edit_requests WHERE room_code = ? AND status = 'pending' ORDER BY created_at DESC",
+            code
+          )
+        : [];
+
+    res.json({
+      room: {
+        code,
+        name,
+        hasPasscode: Boolean(passcode_hash),
+        createdBy: created_by,
+        requireApproval: Boolean(require_approval),
+        defaultRole: default_role,
+        storageMode: storage_mode || 'local',
+        avatarUrl: avatar_url || null,
+        createdAt: created_at,
+      },
+      myRole: req.memberRole,
+      members,
+      folders,
+      items: visibleItems,
+      activities,
+      roomEditRequests,
+      cloudStatus: getCloudConfigStatus(),
+    });
   });
+
+// Update room name / photo (Admin applies immediately; Members submit for Admin approval)
+app.post('/api/rooms/:code/profile', verifyRoomAccess, async (req, res) => {
+  const code = req.room.code;
+  const cleanName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+  const hasAvatar = req.body?.avatarUrl !== undefined;
+  const nextAvatar = hasAvatar ? (req.body.avatarUrl ? String(req.body.avatarUrl) : null) : req.room.avatar_url;
+
+  if (!cleanName && !hasAvatar) {
+    return res.status(400).json({ error: 'Provide a new room name or photo.' });
+  }
+
+  if (req.memberRole === 'admin') {
+    const finalName = cleanName || req.room.name;
+    await db.run('UPDATE rooms SET name = ?, avatar_url = ? WHERE code = ?', finalName, nextAvatar, code);
+    const updated = { name: finalName, avatarUrl: nextAvatar || null };
+    io.to(code).emit('room:updated', updated);
+    await logActivity(code, req.memberName || 'Admin', 'updated_room_profile', finalName);
+    return res.json({ applied: true, pending: false, room: updated });
+  }
+
+  const editReq = {
+    id: crypto.randomUUID(),
+    room_code: code,
+    requested_by: req.memberName || 'Member',
+    new_name: cleanName && cleanName !== req.room.name ? cleanName : null,
+    new_avatar_url: hasAvatar ? nextAvatar : null,
+    status: 'pending',
+    created_at: Date.now(),
+  };
+
+  if (!editReq.new_name && !hasAvatar) {
+    return res.status(400).json({ error: 'No changes detected.' });
+  }
+
+  await db.run(
+    `INSERT INTO room_edit_requests (id, room_code, requested_by, new_name, new_avatar_url, status, created_at)
+     VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
+    editReq.id,
+    editReq.room_code,
+    editReq.requested_by,
+    editReq.new_name,
+    editReq.new_avatar_url,
+    editReq.created_at
+  );
+
+  const pendingList = await db.all(
+    "SELECT * FROM room_edit_requests WHERE room_code = ? AND status = 'pending' ORDER BY created_at DESC",
+    code
+  );
+  io.to(code).emit('room:edit_requests_updated', pendingList);
+  await logActivity(code, editReq.requested_by, 'requested_room_update', editReq.new_name || req.room.name);
+  res.status(202).json({ applied: false, pending: true, request: editReq });
+});
+
+app.post('/api/rooms/:code/edit-requests/:reqId/approve', verifyRoomAccess, requireRole('admin'), async (req, res) => {
+  const code = req.room.code;
+  const editReq = await db.get(
+    "SELECT * FROM room_edit_requests WHERE id = ? AND room_code = ? AND status = 'pending'",
+    req.params.reqId,
+    code
+  );
+  if (!editReq) return res.status(404).json({ error: 'Request not found or already handled.' });
+
+  const finalName = editReq.new_name || req.room.name;
+  const finalAvatar = editReq.new_avatar_url !== null ? editReq.new_avatar_url : req.room.avatar_url;
+
+  await db.run('UPDATE rooms SET name = ?, avatar_url = ? WHERE code = ?', finalName, finalAvatar, code);
+  await db.run("UPDATE room_edit_requests SET status = 'approved' WHERE id = ?", editReq.id);
+
+  const pendingList = await db.all(
+    "SELECT * FROM room_edit_requests WHERE room_code = ? AND status = 'pending' ORDER BY created_at DESC",
+    code
+  );
+  io.to(code).emit('room:updated', { name: finalName, avatarUrl: finalAvatar || null });
+  io.to(code).emit('room:edit_requests_updated', pendingList);
+  await logActivity(code, req.memberName, 'approved_room_update', finalName);
+  res.json({ ok: true, room: { name: finalName, avatarUrl: finalAvatar || null }, pendingList });
+});
+
+app.post('/api/rooms/:code/edit-requests/:reqId/reject', verifyRoomAccess, requireRole('admin'), async (req, res) => {
+  const code = req.room.code;
+  await db.run(
+    "UPDATE room_edit_requests SET status = 'rejected' WHERE id = ? AND room_code = ?",
+    req.params.reqId,
+    code
+  );
+  const pendingList = await db.all(
+    "SELECT * FROM room_edit_requests WHERE room_code = ? AND status = 'pending' ORDER BY created_at DESC",
+    code
+  );
+  io.to(code).emit('room:edit_requests_updated', pendingList);
+  await logActivity(code, req.memberName, 'rejected_room_update', req.room.name);
+  res.json({ ok: true, pendingList });
 });
 
 // Delete Room (Admin / Creator only)

@@ -23,6 +23,16 @@ export interface Room {
   createdAt: number;
 }
 
+export interface RoomEditRequest {
+  id: string;
+  room_code: string;
+  requested_by: string;
+  new_name: string | null;
+  new_avatar_url: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+  created_at: number;
+}
+
 export interface RoomMember {
   room_code: string;
   member_name: string;
