@@ -142,6 +142,44 @@ function classifyMime(mime = '', filename = '') {
   return 'file';
 }
 
+function generateSmartFileTags(kind, filename = '', mime = '') {
+  const ext = path.extname(filename).replace('.', '').toLowerCase();
+  const lowerName = filename.toLowerCase();
+  const tags = [];
+  if (kind === 'video') {
+    tags.push('video');
+    if (ext) tags.push(ext);
+  } else if (kind === 'audio') {
+    tags.push('audio');
+    if (ext) tags.push(ext);
+  } else if (ext === 'pdf' || mime === 'application/pdf') {
+    tags.push('pdf', 'document');
+  } else if (['doc', 'docx', 'odt', 'rtf'].includes(ext) || mime.includes('wordprocessing') || mime.includes('msword')) {
+    tags.push('word', ext || 'docx', 'document');
+  } else if (['xls', 'xlsx', 'csv', 'ods'].includes(ext) || mime.includes('spreadsheet') || mime.includes('excel')) {
+    tags.push('excel', ext || 'xlsx', 'spreadsheet');
+  } else if (['ppt', 'pptx', 'odp'].includes(ext) || mime.includes('presentation') || mime.includes('powerpoint')) {
+    tags.push('ppt', 'slides', 'presentation');
+  } else if (['md', 'mdx'].includes(ext) || mime === 'text/markdown') {
+    tags.push('markdown', 'md', 'docs');
+  } else if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext) || mime.includes('zip')) {
+    tags.push('archive', ext || 'zip');
+  } else if (['json', 'js', 'ts', 'tsx', 'jsx', 'py', 'html', 'css', 'sql', 'xml', 'yml', 'yaml'].includes(ext)) {
+    tags.push('code', ext);
+  } else if (ext === 'txt' || ext === 'log' || mime.startsWith('text/')) {
+    tags.push('text', ext || 'txt');
+  } else {
+    tags.push(ext || 'file');
+  }
+  for (const kw of ['report', 'invoice', 'receipt', 'invitation', 'resume', 'notes', 'readme', 'tracker', 'bug', 'music']) {
+    if (lowerName.includes(kw) && !tags.includes(kw)) {
+      tags.push(kw);
+      break;
+    }
+  }
+  return Array.from(new Set(tags)).slice(0, 4);
+}
+
 function runFfmpeg(args) {
   return new Promise((resolve, reject) => {
     if (!ffmpegPath) return reject(new Error('ffmpeg binary not available'));
@@ -583,9 +621,9 @@ app.post('/api/rooms/:code/items', verifyRoomAccess, requireRole('editor'), uplo
       exif = smart.exif;
     } else if (kind === 'video') {
       thumbPath = await tryGenerateVideoThumbnail(req.room.code, relPath);
-      autoTags = ['video'];
+      autoTags = generateSmartFileTags(kind, file.originalname, file.mimetype);
     } else {
-      autoTags = ['file'];
+      autoTags = generateSmartFileTags(kind, file.originalname, file.mimetype);
     }
 
     let duplicateOf = null;

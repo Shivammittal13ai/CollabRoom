@@ -14,6 +14,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { MemberRole, RoomItem } from '../types';
+import { getDisplayTags } from '../lib/smartTags';
 import { PdfThumbnail } from './PdfThumbnail';
 import { FileThumbnail } from './FileThumbnail';
 
@@ -49,6 +50,7 @@ export function MediaCard({
   onReject,
 }: MediaCardProps) {
   const [thumbBroken, setThumbBroken] = useState(false);
+  const displayTags = getDisplayTags(item);
   const reactionEntries = Object.entries(item.reactions || {});
   const cacheBustUrl = `${item.url}?v=${item.updated_at}`;
   const isPdf = item.mime_type === 'application/pdf' || item.original_name.toLowerCase().endsWith('.pdf');
@@ -162,9 +164,9 @@ export function MediaCard({
           <span>{formatBytes(item.size)}</span>
         </div>
 
-        {item.tags.length > 0 && (
+        {displayTags.length > 0 && (
           <div className="tag-row">
-            {item.tags.slice(0, 3).map((tag) => (
+            {displayTags.slice(0, 3).map((tag) => (
               <span key={tag} className="tag-chip">
                 #{tag}
               </span>

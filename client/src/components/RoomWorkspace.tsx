@@ -32,6 +32,7 @@ import {
 import { api, type AuthContext } from '../lib/api';
 import { enqueueOfflineUpload, getOfflineQueue, removeOfflineUpload } from '../lib/offlineQueue';
 import { getSocket } from '../lib/socket';
+import { getDisplayTags } from '../lib/smartTags';
 import type { ThemeId } from '../lib/theme';
 import type {
   ActivityEntry,
@@ -513,7 +514,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       if (kindFilter !== 'all' && effectiveKind !== kindFilter) return false;
       if (q) {
         const exifText = Object.values(item.exif || {}).join(' ');
-        const hay = `${item.title} ${item.caption} ${item.uploaded_by} ${item.tags.join(' ')} ${exifText}`.toLowerCase();
+        const hay = `${item.title} ${item.caption} ${item.uploaded_by} ${getDisplayTags(item).join(' ')} ${exifText}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
