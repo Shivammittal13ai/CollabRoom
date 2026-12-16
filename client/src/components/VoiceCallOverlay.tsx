@@ -7,6 +7,8 @@ export interface ActiveCallRequest {
   mode: 'dm' | 'group';
   peerName: string; // target member for DM, or 'Group Voice Call'
   callType?: 'audio' | 'video';
+  groupId?: string; // e.g. 'group:<uuid>' for Private Chat Groups
+  groupName?: string;
 }
 
 interface VoiceCallOverlayProps {
@@ -49,7 +51,13 @@ export function VoiceCallOverlay({
   outgoingCall,
   onClearCall,
 }: VoiceCallOverlayProps) {
-  const [incoming, setIncoming] = useState<{ caller: string; mode: 'dm' | 'group'; callType: 'audio' | 'video' } | null>(null);
+  const [incoming, setIncoming] = useState<{
+    caller: string;
+    mode: 'dm' | 'group';
+    callType: 'audio' | 'video';
+    groupId?: string;
+    groupName?: string;
+  } | null>(null);
   const [inCall, setInCall] = useState(false);
   const [callLabel, setCallLabel] = useState('');
   const [callType, setCallType] = useState<'audio' | 'video'>('audio');
@@ -77,7 +85,14 @@ export function VoiceCallOverlay({
   const remoteAudiosRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const ringTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const callMetaRef = useRef<{ mode: 'dm' | 'group'; label: string; callType: 'audio' | 'video'; accepted: boolean; seconds: number }>({
+  const callMetaRef = useRef<{
+    mode: 'dm' | 'group';
+    label: string;
+    groupId?: string;
+    callType: 'audio' | 'video';
+    accepted: boolean;
+    seconds: number;
+  }>({
     mode: 'dm',
     label: '',
     callType: 'audio',
@@ -90,14 +105,15 @@ export function VoiceCallOverlay({
   const missedLabel = (type: 'audio' | 'video') => (type === 'video' ? 'Missed video call' : 'Missed voice call');
   const declinedLabel = (type: 'audio' | 'video') => (type === 'video' ? 'Video call declined' : 'Voice call declined');
 
-  function logCallToChat(summary: string, mode: 'dm' | 'group', label: string) {
+  function logCallToChat(summary: string, mode: 'dm' | 'group', label: string, groupId?: string) {
     if (callLoggedRef.current) return;
     callLoggedRef.current = true;
+    const recipient = groupId ? groupId : mode === 'dm' && label ? label : null;
     api
       .sendMessage(
         roomCode,
         summary,
-        mode === 'dm' && label ? label : null,
+        recipient,
         auth,
         { msgType: 'call' }
       )
@@ -251,12 +267,21 @@ export function VoiceCallOverlay({
         setInCall(true);
         const label =
           outgoingCall.mode === 'group'
-            ? reqType === 'video'
-              ? 'Group Video Call'
-              : 'Group Voice Call'
+            ? outgoingCall.groupName
+              ? `${outgoingCall.groupName} · ${reqType === 'video' ? 'Video' : 'Voice'}`
+              : reqType === 'video'
+                ? 'Group Video Call'
+                : 'Group Voice Call'
             : outgoingCall.peerName;
         callLoggedRef.current = false;
-        callMetaRef.current = { mode: outgoingCall.mode, label, callType: reqType, accepted: false, seconds: 0 };
+        callMetaRef.current = {
+          mode: outgoingCall.mode,
+          label,
+          groupId: outgoingCall.groupId,
+          callType: reqType,
+          accepted: false,
+          seconds: 0,
+        };
         setCallType(reqType);
         setCallLabel(label);
         setStatusText('Calling...');
@@ -273,6 +298,8 @@ export function VoiceCallOverlay({
           caller: memberName,
           mode: outgoingCall.mode,
           callType: reqType,
+          groupId: outgoingCall.groupId || null,
+          groupName: outgoingCall.groupName || null,
         });
       } catch {
         alert(
@@ -308,10 +335,22 @@ export function VoiceCallOverlay({
   useEffect(() => {
     const socket = getSocket();
 
-    const onIncoming = ({ caller, mode, callType: incType }: { caller: string; mode: 'dm' | 'group'; callType?: 'audio' | 'video' }) => {
+    const onIncoming = ({
+      caller,
+      mode,
+      callType: incType,
+      groupId,
+      groupName,
+    }: {
+      caller: string;
+      mode: 'dm' | 'group';
+      callType?: 'audio' | 'video';
+      groupId?: string;
+      groupName?: string;
+    }) => {
       if (caller.toLowerCase() === memberName.toLowerCase()) return;
       if (inCall) return;
-      setIncoming({ caller, mode, callType: incType === 'video' ? 'video' : 'audio' });
+      setIncoming({ caller, mode, callType: incType === 'video' ? 'video' : 'audio', groupId, groupName });
     };
 
     const onAccepted = async ({ acceptor }: { acceptor: string }) => {
@@ -337,7 +376,8 @@ export function VoiceCallOverlay({
       logCallToChat(
         declinedLabel(callMetaRef.current.callType),
         callMetaRef.current.mode,
-        callMetaRef.current.label
+        callMetaRef.current.label,
+        callMetaRef.current.groupId
       );
       setTimeout(() => {
         if (peersRef.current.size === 0) cleanupAll();
@@ -386,7 +426,7 @@ export function VoiceCallOverlay({
           const summary = meta.accepted || peersRef.current.size > 0
             ? `${callPrefix(meta.callType)} · ${formatDuration(meta.seconds)}`
             : missedLabel(meta.callType);
-          logCallToChat(summary, meta.mode, meta.label);
+          logCallToChat(summary, meta.mode, meta.label, meta.groupId);
         }
         cleanupAll();
       } else if (sender) {
@@ -401,7 +441,7 @@ export function VoiceCallOverlay({
             const summary = meta.accepted
               ? `${callPrefix(meta.callType)} · ${formatDuration(meta.seconds)}`
               : missedLabel(meta.callType);
-            logCallToChat(summary, meta.mode, meta.label);
+            logCallToChat(summary, meta.mode, meta.label, meta.groupId);
           }
           cleanupAll();
         }
@@ -435,12 +475,21 @@ export function VoiceCallOverlay({
       setInCall(true);
       const label =
         incoming.mode === 'group'
-          ? incType === 'video'
-            ? 'Group Video Call'
-            : 'Group Voice Call'
+          ? incoming.groupName
+            ? `${incoming.groupName} · ${incType === 'video' ? 'Video' : 'Voice'}`
+            : incType === 'video'
+              ? 'Group Video Call'
+              : 'Group Voice Call'
           : incoming.caller;
       callLoggedRef.current = false;
-      callMetaRef.current = { mode: incoming.mode, label, callType: incType, accepted: true, seconds: 0 };
+      callMetaRef.current = {
+        mode: incoming.mode,
+        label,
+        groupId: incoming.groupId,
+        callType: incType,
+        accepted: true,
+        seconds: 0,
+      };
       setCallType(incType);
       setCallLabel(label);
       setStatusText('Connecting...');
@@ -457,6 +506,7 @@ export function VoiceCallOverlay({
         acceptor: memberName,
         mode: incoming.mode,
         callType: incType,
+        groupId: incoming.groupId || null,
       });
       setIncoming(null);
     } catch {
@@ -575,13 +625,14 @@ export function VoiceCallOverlay({
       ? `${callPrefix(meta.callType)} · ${formatDuration(meta.seconds)}`
       : missedLabel(meta.callType);
 
-    logCallToChat(summary, meta.mode, meta.label);
+    logCallToChat(summary, meta.mode, meta.label, meta.groupId);
 
     getSocket().emit('call:end', {
       roomCode,
       target: meta.mode === 'dm' ? meta.label : null,
       sender: memberName,
       mode: meta.mode,
+      groupId: meta.groupId || null,
     });
     cleanupAll();
   }
@@ -687,9 +738,11 @@ export function VoiceCallOverlay({
               <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{incoming.caller}</div>
               <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                 {incoming.mode === 'group'
-                  ? incoming.callType === 'video'
-                    ? 'Incoming Group Video Call...'
-                    : 'Incoming Group Voice Call...'
+                  ? incoming.groupName
+                    ? `${incoming.groupName} (${incoming.caller})`
+                    : incoming.callType === 'video'
+                      ? 'Incoming Group Video Call...'
+                      : 'Incoming Group Voice Call...'
                   : incoming.callType === 'video'
                     ? 'Incoming Video Call...'
                     : 'Incoming Voice Call...'}

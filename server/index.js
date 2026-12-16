@@ -1992,15 +1992,37 @@ io.on('connection', (socket) => {
     socket.to(`collab:${roomCode}:${itemId}`).emit('collab:stroke', { socketId: socket.id, stroke, memberName });
   });
 
-  // WebRTC Voice Call Signaling (1-on-1 DM & Group Voice Calls)
-  socket.on('call:invite', ({ roomCode, target, caller, mode, callType = 'audio' }) => {
+  // WebRTC Voice Call Signaling (1-on-1 DM, Group & Private Group Calls)
+  async function emitToPrivateGroupCallTargets(code, groupId, excludeName, eventName, payload) {
+    const rawId = String(groupId).startsWith('group:') ? String(groupId).slice(6) : String(groupId);
+    const group = await db.get('SELECT * FROM chat_groups WHERE id = ? AND room_code = ?', rawId, code);
+    if (!group) return;
+    const targets = await getChatGroupTargetNames(code, group);
+    const ex = String(excludeName || '').trim().toLowerCase();
+    for (const t of targets) {
+      if (ex && t === ex) continue;
+      io.to(`user:${code}:${t}`).emit(eventName, payload);
+    }
+  }
+
+  socket.on('call:invite', async ({ roomCode, target, caller, mode, callType = 'audio', groupId = null, groupName = null }) => {
     const code = (roomCode || '').toUpperCase().trim();
     if (!code || !caller) return;
     socket.data.inCall = true;
     socket.data.callMode = mode;
     socket.data.callType = callType === 'video' ? 'video' : 'audio';
     socket.data.callTarget = target || null;
-    if (mode === 'group') {
+    socket.data.callGroupId = groupId || null;
+    if (mode === 'group' && groupId) {
+      await emitToPrivateGroupCallTargets(code, groupId, caller, 'call:incoming', {
+        caller,
+        mode: 'group',
+        target: null,
+        callType: socket.data.callType,
+        groupId,
+        groupName: groupName || 'Private Group',
+      });
+    } else if (mode === 'group') {
       socket.to(code).emit('call:incoming', { caller, mode: 'group', target: null, callType: socket.data.callType });
     } else if (target) {
       io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:incoming', {
@@ -2012,14 +2034,21 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('call:accept', ({ roomCode, target, acceptor, mode, callType = 'audio' }) => {
+  socket.on('call:accept', async ({ roomCode, target, acceptor, mode, callType = 'audio', groupId = null }) => {
     const code = (roomCode || '').toUpperCase().trim();
     if (!code || !target || !acceptor) return;
     socket.data.inCall = true;
     socket.data.callMode = mode;
     socket.data.callType = callType === 'video' ? 'video' : 'audio';
     socket.data.callTarget = target;
-    if (mode === 'group') {
+    socket.data.callGroupId = groupId || null;
+    if (mode === 'group' && groupId) {
+      await emitToPrivateGroupCallTargets(code, groupId, acceptor, 'call:accepted', {
+        acceptor,
+        mode,
+        callType: socket.data.callType,
+      });
+    } else if (mode === 'group') {
       socket.to(code).emit('call:accepted', {
         acceptor,
         mode,
@@ -2059,26 +2088,38 @@ io.on('connection', (socket) => {
     io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:ice', { sender, candidate });
   });
 
-  socket.on('call:end', ({ roomCode, target, sender, mode }) => {
+  socket.on('call:end', async ({ roomCode, target, sender, mode, groupId = null }) => {
     const code = (roomCode || '').toUpperCase().trim();
     socket.data.inCall = false;
+    const gId = groupId || socket.data.callGroupId || null;
+    socket.data.callGroupId = null;
     if (!code) return;
-    if (mode === 'group') {
+    if (mode === 'group' && gId) {
+      await emitToPrivateGroupCallTargets(code, gId, sender, 'call:ended', { sender, mode: 'group' });
+    } else if (mode === 'group') {
       socket.to(code).emit('call:ended', { sender, mode: 'group' });
     } else if (target) {
       io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:ended', { sender, mode: 'dm' });
     }
   });
 
-  socket.on('disconnect', () => {
+  socket.on('disconnect', async () => {
     const code = socket.data.roomCode;
     const memberName = socket.data.memberName;
     if (code && socket.data.inCall && memberName) {
       socket.data.inCall = false;
+      const gId = socket.data.callGroupId || null;
+      socket.data.callGroupId = null;
       if (socket.data.callMode === 'dm' && socket.data.callTarget) {
         io.to(`user:${code}:${String(socket.data.callTarget).toLowerCase()}`).emit('call:ended', {
           sender: memberName,
           mode: 'dm',
+          reason: 'disconnect',
+        });
+      } else if (gId) {
+        await emitToPrivateGroupCallTargets(code, gId, memberName, 'call:ended', {
+          sender: memberName,
+          mode: 'group',
           reason: 'disconnect',
         });
       } else {

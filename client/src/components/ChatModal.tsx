@@ -721,43 +721,55 @@ export function ChatModal({
             )}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, position: 'relative' }}>
-            {!activePrivateGroup && (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ padding: '6px 9px', background: 'rgba(34, 197, 94, 0.14)', borderColor: 'rgba(34, 197, 94, 0.38)', color: '#22c55e' }}
-                  onClick={() =>
-                    onStartCall({
-                      mode: activeChannel === 'group' ? 'group' : 'dm',
-                      peerName: activeChannel,
-                      callType: 'audio',
-                    })
-                  }
-                  title={activeChannel === 'group' ? 'Voice Call' : `Voice Call ${activeChannel}`}
-                  aria-label="Voice Call"
-                >
-                  <Phone size={15} />
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ padding: '6px 9px', background: 'rgba(99, 102, 241, 0.14)', borderColor: 'rgba(99, 102, 241, 0.42)', color: '#a5b4fc' }}
-                  onClick={() =>
-                    onStartCall({
-                      mode: activeChannel === 'group' ? 'group' : 'dm',
-                      peerName: activeChannel,
-                      callType: 'video',
-                    })
-                  }
-                  title={activeChannel === 'group' ? 'Video Call' : `Video Call ${activeChannel}`}
-                  aria-label="Video Call"
-                >
-                  <Video size={15} />
-                </button>
-                <span style={{ width: 1, height: 18, background: 'var(--border-strong)', margin: '0 2px' }} />
-              </>
-            )}
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ padding: '6px 9px', background: 'rgba(34, 197, 94, 0.14)', borderColor: 'rgba(34, 197, 94, 0.38)', color: '#22c55e' }}
+              onClick={() =>
+                onStartCall({
+                  mode: activeChannel === 'group' || activePrivateGroup ? 'group' : 'dm',
+                  peerName: activeChannel,
+                  callType: 'audio',
+                  groupId: activePrivateGroup ? `group:${activePrivateGroup.id}` : undefined,
+                  groupName: activePrivateGroup?.name,
+                })
+              }
+              title={
+                activePrivateGroup
+                  ? `Voice Call ${activePrivateGroup.name}`
+                  : activeChannel === 'group'
+                    ? 'Voice Call'
+                    : `Voice Call ${activeChannel}`
+              }
+              aria-label="Voice Call"
+            >
+              <Phone size={15} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ padding: '6px 9px', background: 'rgba(99, 102, 241, 0.14)', borderColor: 'rgba(99, 102, 241, 0.42)', color: '#a5b4fc' }}
+              onClick={() =>
+                onStartCall({
+                  mode: activeChannel === 'group' || activePrivateGroup ? 'group' : 'dm',
+                  peerName: activeChannel,
+                  callType: 'video',
+                  groupId: activePrivateGroup ? `group:${activePrivateGroup.id}` : undefined,
+                  groupName: activePrivateGroup?.name,
+                })
+              }
+              title={
+                activePrivateGroup
+                  ? `Video Call ${activePrivateGroup.name}`
+                  : activeChannel === 'group'
+                    ? 'Video Call'
+                    : `Video Call ${activeChannel}`
+              }
+              aria-label="Video Call"
+            >
+              <Video size={15} />
+            </button>
+            <span style={{ width: 1, height: 18, background: 'var(--border-strong)', margin: '0 2px' }} />
 
             <button
               type="button"
@@ -2278,7 +2290,9 @@ export function ChatModal({
                   placeholder={
                     activeChannel === 'group'
                       ? 'Message room... (type @ to mention)'
-                      : `Private message to ${activeChannel}...`
+                      : activePrivateGroup
+                        ? `Message ${activePrivateGroup.name}... (type @ to mention)`
+                        : `Private message to ${activeChannel}...`
                   }
                   value={text}
                   onChange={(e) => handleInputChange(e.target.value)}
