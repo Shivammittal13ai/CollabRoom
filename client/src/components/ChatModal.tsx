@@ -1174,7 +1174,6 @@ export function ChatModal({
                 const timePart = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
                 return `${datePart}, ${timePart}`;
               };
-              const deliveredTarget = liveInfoMsg.recipient ? liveInfoMsg.recipient : 'All';
 
               return (
                 <div
@@ -1218,11 +1217,6 @@ export function ChatModal({
                           ({formatInfoTime(liveInfoMsg.created_at)})
                         </span>
                       </span>
-                    </div>
-
-                    <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
-                      <span style={{ color: 'var(--text-muted)', minWidth: 92 }}>Delivered To:</span>
-                      <span style={{ fontWeight: 600 }}>{deliveredTarget}</span>
                     </div>
 
                     <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
