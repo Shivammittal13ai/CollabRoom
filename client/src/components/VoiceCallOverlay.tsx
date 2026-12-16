@@ -51,7 +51,6 @@ export function VoiceCallOverlay({
   const [incoming, setIncoming] = useState<{ caller: string; mode: 'dm' | 'group' } | null>(null);
   const [inCall, setInCall] = useState(false);
   const [callLabel, setCallLabel] = useState('');
-  const [callMode, setCallMode] = useState<'dm' | 'group'>('dm');
   const [connectedPeers, setConnectedPeers] = useState<string[]>([]);
   const [muted, setMuted] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -62,6 +61,29 @@ export function VoiceCallOverlay({
   const remoteAudiosRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const ringTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const callMetaRef = useRef<{ mode: 'dm' | 'group'; label: string; accepted: boolean; seconds: number }>({
+    mode: 'dm',
+    label: '',
+    accepted: false,
+    seconds: 0,
+  });
+  const callLoggedRef = useRef(false);
+
+  function logCallToChat(summary: string, mode: 'dm' | 'group', label: string) {
+    if (callLoggedRef.current) return;
+    callLoggedRef.current = true;
+    api
+      .sendMessage(
+        roomCode,
+        summary,
+        mode === 'dm' && label ? label : null,
+        auth,
+        { msgType: 'call' }
+      )
+      .catch((err) => {
+        console.error('Failed to save call log message:', err);
+      });
+  }
 
   async function ensureLocalMic() {
     if (localStreamRef.current) return localStreamRef.current;
@@ -96,6 +118,7 @@ export function VoiceCallOverlay({
     setSeconds(0);
     setMuted(false);
     setStatusText('');
+    callMetaRef.current = { mode: 'dm', label: '', accepted: false, seconds: 0 };
     onClearCall();
   }
 
@@ -151,12 +174,17 @@ export function VoiceCallOverlay({
         await ensureLocalMic();
         if (cancelled) return;
         setInCall(true);
-        setCallMode(outgoingCall.mode);
-        setCallLabel(outgoingCall.mode === 'group' ? 'Group Voice Call' : outgoingCall.peerName);
+        const label = outgoingCall.mode === 'group' ? 'Group Voice Call' : outgoingCall.peerName;
+        callLoggedRef.current = false;
+        callMetaRef.current = { mode: outgoingCall.mode, label, accepted: false, seconds: 0 };
+        setCallLabel(label);
         setStatusText('Calling...');
         setSeconds(0);
         if (timerRef.current) clearInterval(timerRef.current);
-        timerRef.current = setInterval(() => setSeconds((s) => s + 1), 1000);
+        timerRef.current = setInterval(() => {
+          callMetaRef.current.seconds += 1;
+          setSeconds((s) => s + 1);
+        }, 1000);
 
         getSocket().emit('call:invite', {
           roomCode,
@@ -201,6 +229,7 @@ export function VoiceCallOverlay({
     };
 
     const onAccepted = async ({ acceptor }: { acceptor: string }) => {
+      callMetaRef.current.accepted = true;
       try {
         const stream = await ensureLocalMic();
         const pc = createPeer(acceptor, stream);
@@ -217,15 +246,7 @@ export function VoiceCallOverlay({
 
     const onDeclined = ({ decliner }: { decliner: string }) => {
       setStatusText(`${decliner} declined`);
-      api
-        .sendMessage(
-          roomCode,
-          'Voice call declined',
-          callMode === 'dm' ? callLabel : null,
-          auth,
-          { msgType: 'call' }
-        )
-        .catch(() => {});
+      logCallToChat('Voice call declined', callMetaRef.current.mode, callMetaRef.current.label);
       setTimeout(() => {
         if (peersRef.current.size === 0) cleanupAll();
       }, 1000);
@@ -261,12 +282,19 @@ export function VoiceCallOverlay({
       }
     };
 
-    const onEnded = ({ sender, mode }: { sender: string; mode: 'dm' | 'group' }) => {
+    const onEnded = ({ sender, mode, reason }: { sender: string; mode: 'dm' | 'group'; reason?: string }) => {
       if (incoming && incoming.caller.toLowerCase() === sender?.toLowerCase()) {
         setIncoming(null);
         return;
       }
       if (mode === 'dm') {
+        if (reason === 'disconnect' && inCall) {
+          const meta = callMetaRef.current;
+          const summary = meta.accepted || peersRef.current.size > 0
+            ? `Voice call · ${formatDuration(meta.seconds)}`
+            : 'Missed voice call';
+          logCallToChat(summary, meta.mode, meta.label);
+        }
         cleanupAll();
       } else if (sender) {
         const key = sender.toLowerCase();
@@ -274,6 +302,13 @@ export function VoiceCallOverlay({
         peersRef.current.delete(key);
         setConnectedPeers((prev) => prev.filter((p) => p.toLowerCase() !== key));
         if (peersRef.current.size === 0) {
+          if (reason === 'disconnect' && inCall) {
+            const meta = callMetaRef.current;
+            const summary = meta.accepted
+              ? `Voice call · ${formatDuration(meta.seconds)}`
+              : 'Missed voice call';
+            logCallToChat(summary, meta.mode, meta.label);
+          }
           cleanupAll();
         }
       }
@@ -303,12 +338,17 @@ export function VoiceCallOverlay({
     try {
       await ensureLocalMic();
       setInCall(true);
-      setCallMode(incoming.mode);
-      setCallLabel(incoming.mode === 'group' ? 'Group Voice Call' : incoming.caller);
+      const label = incoming.mode === 'group' ? 'Group Voice Call' : incoming.caller;
+      callLoggedRef.current = false;
+      callMetaRef.current = { mode: incoming.mode, label, accepted: true, seconds: 0 };
+      setCallLabel(label);
       setStatusText('Connecting...');
       setSeconds(0);
       if (timerRef.current) clearInterval(timerRef.current);
-      timerRef.current = setInterval(() => setSeconds((s) => s + 1), 1000);
+      timerRef.current = setInterval(() => {
+        callMetaRef.current.seconds += 1;
+        setSeconds((s) => s + 1);
+      }, 1000);
 
       getSocket().emit('call:accept', {
         roomCode,
@@ -342,26 +382,19 @@ export function VoiceCallOverlay({
   }
 
   function hangUp() {
-    const wasConnected = connectedPeers.length > 0;
+    const meta = callMetaRef.current;
+    const wasConnected = meta.accepted || connectedPeers.length > 0;
     const summary = wasConnected
-      ? `Voice call · ${formatDuration(seconds)}`
+      ? `Voice call · ${formatDuration(meta.seconds)}`
       : 'Missed voice call';
 
-    api
-      .sendMessage(
-        roomCode,
-        summary,
-        callMode === 'dm' ? callLabel : null,
-        auth,
-        { msgType: 'call' }
-      )
-      .catch(() => {});
+    logCallToChat(summary, meta.mode, meta.label);
 
     getSocket().emit('call:end', {
       roomCode,
-      target: callMode === 'dm' ? callLabel : null,
+      target: meta.mode === 'dm' ? meta.label : null,
       sender: memberName,
-      mode: callMode,
+      mode: meta.mode,
     });
     cleanupAll();
   }

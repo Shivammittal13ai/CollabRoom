@@ -1633,9 +1633,10 @@ io.on('connection', (socket) => {
         io.to(`user:${code}:${String(socket.data.callTarget).toLowerCase()}`).emit('call:ended', {
           sender: memberName,
           mode: 'dm',
+          reason: 'disconnect',
         });
       } else {
-        socket.to(code).emit('call:ended', { sender: memberName, mode: 'group' });
+        socket.to(code).emit('call:ended', { sender: memberName, mode: 'group', reason: 'disconnect' });
       }
     }
     if (code && roomMembers.has(code)) {
