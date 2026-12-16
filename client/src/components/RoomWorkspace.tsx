@@ -1076,16 +1076,28 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
 
           {error && (
             <div className="error-banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-              <span>{error}</span>
-              {/not found/i.test(error) && (
+              <span style={{ flex: 1, minWidth: 200 }}>{error}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {/not found/i.test(error) && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    onClick={() => onRoomDeleted(session.code)}
+                  >
+                    Remove &amp; Return to Lobby
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="btn btn-sm btn-danger"
-                  onClick={() => onRoomDeleted(session.code)}
+                  className="btn btn-sm"
+                  style={{ padding: '4px 6px', background: 'rgba(255,255,255,0.08)', borderColor: 'rgba(255,255,255,0.2)', color: 'inherit' }}
+                  onClick={() => setError('')}
+                  title="Dismiss message"
+                  aria-label="Dismiss error"
                 >
-                  Remove &amp; Return to Lobby
+                  <X size={14} />
                 </button>
-              )}
+              </div>
             </div>
           )}
 
