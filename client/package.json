@@ -15,6 +15,7 @@
     "picsroom": "file:..",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "read-excel-file": "^9.3.28",
     "socket.io-client": "^4.8.1"
   },
   "devDependencies": {

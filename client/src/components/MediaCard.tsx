@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { MemberRole, RoomItem } from '../types';
 import { PdfThumbnail } from './PdfThumbnail';
+import { FileThumbnail } from './FileThumbnail';
 
 interface MediaCardProps {
   item: RoomItem;
@@ -74,10 +75,7 @@ export function MediaCard({
           ))}
         {item.kind === 'file' && isPdf && <PdfThumbnail url={cacheBustUrl} />}
         {item.kind === 'file' && !isPdf && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, color: 'var(--text-muted)' }}>
-            <FileText size={38} />
-            <span style={{ fontSize: '0.75rem' }}>{item.mime_type.split('/')[1] || 'FILE'}</span>
-          </div>
+          <FileThumbnail url={cacheBustUrl} fileName={item.original_name} mimeType={item.mime_type} />
         )}
         <span className="kind-badge">
           {item.kind === 'image' && <ImageIcon size={11} style={{ marginRight: 4, verticalAlign: 'middle' }} />}

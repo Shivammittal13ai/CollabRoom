@@ -1,0 +1,285 @@
+import { useEffect, useState } from 'react';
+import { readSheet } from 'read-excel-file/browser';
+import { FileArchive, FileCode, FileSpreadsheet, FileText, Music, Presentation } from 'lucide-react';
+
+interface FileThumbnailProps {
+  url: string;
+  fileName: string;
+  mimeType: string;
+}
+
+function getExtension(fileName: string, mimeType: string): string {
+  const parts = fileName.split('.');
+  if (parts.length > 1) {
+    return parts[parts.length - 1].toUpperCase().slice(0, 6);
+  }
+  const mimeSub = mimeType.split('/')[1] || 'FILE';
+  return mimeSub.toUpperCase().slice(0, 6);
+}
+
+const TEXT_EXTS = new Set([
+  'TXT', 'MD', 'JSON', 'JS', 'TS', 'TSX', 'JSX', 'PY', 'HTML', 'HTM',
+  'CSS', 'XML', 'YAML', 'YML', 'LOG', 'SQL', 'INI', 'CONF', 'SH',
+]);
+
+export function FileThumbnail({ url, fileName, mimeType }: FileThumbnailProps) {
+  const ext = getExtension(fileName, mimeType);
+  const isXlsx =
+    ext === 'XLSX' ||
+    mimeType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const isCsv = ext === 'CSV' || mimeType === 'text/csv';
+  const isSpreadsheet =
+    isXlsx ||
+    isCsv ||
+    ext === 'XLS' ||
+    ext === 'ODS' ||
+    mimeType.includes('spreadsheet') ||
+    mimeType.includes('excel');
+  const isDoc =
+    ext === 'DOC' ||
+    ext === 'DOCX' ||
+    ext === 'RTF' ||
+    ext === 'ODT' ||
+    mimeType.includes('wordprocessing') ||
+    mimeType.includes('msword');
+  const isPpt =
+    ext === 'PPT' ||
+    ext === 'PPTX' ||
+    ext === 'ODP' ||
+    mimeType.includes('presentation') ||
+    mimeType.includes('powerpoint');
+  const isArchive = ['ZIP', 'RAR', '7Z', 'TAR', 'GZ'].includes(ext) || mimeType.includes('zip');
+  const isAudio = mimeType.startsWith('audio/') || ['MP3', 'WAV', 'OGG', 'M4A', 'FLAC'].includes(ext);
+  const isText = TEXT_EXTS.has(ext) || mimeType.startsWith('text/');
+
+  const [sheetRows, setSheetRows] = useState<string[][] | null>(null);
+  const [textSnippet, setTextSnippet] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (isXlsx || isCsv) {
+      fetch(url)
+        .then((res) => (res.ok ? res.blob() : Promise.reject()))
+        .then(async (blob) => {
+          if (cancelled) return;
+          if (isXlsx) {
+            const rows = await readSheet(blob);
+            if (!cancelled && rows.length > 0) {
+              setSheetRows(
+                rows.slice(0, 7).map((r) =>
+                  r.slice(0, 4).map((cell) => (cell == null ? '' : String(cell).slice(0, 18)))
+                )
+              );
+            }
+          } else {
+            const txt = await blob.text();
+            if (!cancelled && txt.trim()) {
+              const lines = txt.split(/\r?\n/).filter(Boolean).slice(0, 7);
+              setSheetRows(
+                lines.map((line) =>
+                  line
+                    .split(',')
+                    .slice(0, 4)
+                    .map((c) => c.replace(/^"|"$/g, '').slice(0, 18))
+                )
+              );
+            }
+          }
+        })
+        .catch(() => {});
+    } else if (isText) {
+      fetch(url)
+        .then((res) => (res.ok ? res.text() : Promise.reject()))
+        .then((txt) => {
+          if (!cancelled && txt) {
+            setTextSnippet(txt.slice(0, 450));
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [url, isXlsx, isCsv, isText]);
+
+  // Live Excel / CSV Miniature Grid Preview
+  if (isSpreadsheet && sheetRows && sheetRows.length > 0) {
+    return (
+      <div
+        style={{
+          width: '100%',
+          height: '100%',
+          background: '#ffffff',
+          color: '#1e293b',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+          userSelect: 'none',
+        }}
+      >
+        <div
+          style={{
+            background: '#15803d',
+            color: '#ffffff',
+            padding: '5px 10px',
+            fontSize: '0.68rem',
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            letterSpacing: 0.4,
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <FileSpreadsheet size={13} />
+            {ext} SHEET
+          </span>
+          <span style={{ opacity: 0.85, fontWeight: 500 }}>Preview</span>
+        </div>
+        <div style={{ padding: 6, flex: 1, overflow: 'hidden' }}>
+          <table
+            style={{
+              width: '100%',
+              borderCollapse: 'collapse',
+              fontSize: '0.62rem',
+              tableLayout: 'fixed',
+            }}
+          >
+            <tbody>
+              {sheetRows.map((row, rIdx) => (
+                <tr key={rIdx} style={{ background: rIdx === 0 ? '#dcfce7' : rIdx % 2 === 1 ? '#f8fafc' : '#fff' }}>
+                  {Array.from({ length: Math.max(3, row.length) }).map((_, cIdx) => (
+                    <td
+                      key={cIdx}
+                      style={{
+                        border: '1px solid #cbd5e1',
+                        padding: '2px 4px',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        fontWeight: rIdx === 0 ? 700 : 400,
+                      }}
+                    >
+                      {row[cIdx] || ''}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
+  // Live Text / JSON / Code Snippet Preview
+  if (isText && textSnippet) {
+    return (
+      <div
+        style={{
+          width: '100%',
+          height: '100%',
+          background: '#0f172a',
+          color: '#cbd5e1',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          style={{
+            background: '#1e293b',
+            color: '#93c5fd',
+            padding: '5px 10px',
+            fontSize: '0.66rem',
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 5,
+            borderBottom: '1px solid #334155',
+          }}
+        >
+          <FileCode size={13} />
+          {ext}
+        </div>
+        <pre
+          style={{
+            margin: 0,
+            padding: '7px 9px',
+            fontSize: '0.62rem',
+            lineHeight: 1.4,
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-word',
+            overflow: 'hidden',
+            flex: 1,
+          }}
+        >
+          {textSnippet}
+        </pre>
+      </div>
+    );
+  }
+
+  // Styled Google Drive-style Card for Spreadsheet (fallback), Word, PPT, Archive, Audio, Other
+  const theme = isSpreadsheet
+    ? { bg: 'linear-gradient(145deg, #14532d, #166534)', badge: '#22c55e', label: `${ext} Sheet`, Icon: FileSpreadsheet }
+    : isDoc
+      ? { bg: 'linear-gradient(145deg, #1e3a8a, #1d4ed8)', badge: '#60a5fa', label: `${ext} Document`, Icon: FileText }
+      : isPpt
+        ? { bg: 'linear-gradient(145deg, #7c2d12, #c2410c)', badge: '#fb923c', label: `${ext} Slides`, Icon: Presentation }
+        : isArchive
+          ? { bg: 'linear-gradient(145deg, #78350f, #b45309)', badge: '#fbbf24', label: `${ext} Archive`, Icon: FileArchive }
+          : isAudio
+            ? { bg: 'linear-gradient(145deg, #4c1d95, #6d28d9)', badge: '#c4b5fd', label: `${ext} Audio`, Icon: Music }
+            : { bg: 'linear-gradient(145deg, #1e293b, #334155)', badge: '#94a3b8', label: ext, Icon: FileText };
+
+  const { Icon } = theme;
+
+  return (
+    <div
+      style={{
+        width: '100%',
+        height: '100%',
+        background: theme.bg,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        padding: 14,
+        color: '#fff',
+      }}
+    >
+      <div
+        style={{
+          width: 52,
+          height: 52,
+          borderRadius: 14,
+          background: 'rgba(255, 255, 255, 0.14)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          border: '1px solid rgba(255, 255, 255, 0.22)',
+        }}
+      >
+        <Icon size={28} color="#fff" />
+      </div>
+      <span
+        style={{
+          fontSize: '0.72rem',
+          fontWeight: 700,
+          letterSpacing: 0.5,
+          padding: '2px 10px',
+          borderRadius: 999,
+          background: 'rgba(0, 0, 0, 0.3)',
+          color: theme.badge,
+        }}
+      >
+        {theme.label}
+      </span>
+    </div>
+  );
+}
