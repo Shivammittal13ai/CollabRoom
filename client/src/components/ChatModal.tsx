@@ -639,6 +639,9 @@ export function ChatModal({
                   const key = name.toLowerCase();
                   const isOnline = onlineSet.has(key);
                   const unread = unreadByChannel[key] || 0;
+                  const memberAvatar = members.find(
+                    (m) => m.member_name.toLowerCase() === key,
+                  )?.avatar_url;
                   return (
                     <button
                       key={key}
@@ -646,11 +649,24 @@ export function ChatModal({
                       className={`nav-item ${activeChannel.toLowerCase() === key ? 'active' : ''}`}
                       onClick={() => onSelectChannel(name)}
                     >
-                      <span className="nav-item-left">
+                      <span className="nav-item-left" style={{ gap: 6 }}>
                         <span
                           className="online-dot"
                           style={{ background: isOnline ? 'var(--success)' : 'var(--text-muted)', opacity: isOnline ? 1 : 0.4 }}
                         />
+                        {memberAvatar && (
+                          <img
+                            src={memberAvatar}
+                            alt={name}
+                            style={{
+                              width: 22,
+                              height: 22,
+                              borderRadius: '50%',
+                              objectFit: 'cover',
+                              flexShrink: 0,
+                            }}
+                          />
+                        )}
                         <span>{name}</span>
                       </span>
                       {unread > 0 && (

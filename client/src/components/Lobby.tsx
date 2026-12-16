@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from 'react';
-import { Lock, Plus, Users, ArrowRight, Sparkles, Ticket } from 'lucide-react';
+import { useRef, useState, type FormEvent } from 'react';
+import { Camera, Lock, Plus, Users, ArrowRight, Sparkles, Ticket, Image as ImageIcon } from 'lucide-react';
 import { api } from '../lib/api';
+import { resizeImageToAvatarDataUrl } from '../lib/avatar';
 import type { ThemeId } from '../lib/theme';
 import type { SavedSession } from '../types';
 import { ThemeSwitcher } from './ThemeSwitcher';
@@ -28,8 +29,23 @@ export function Lobby({
   const [inviteToken, setInviteToken] = useState(initialInviteToken);
   const [memberName, setMemberName] = useState('');
   const [passcode, setPasscode] = useState('');
+  const [memberAvatar, setMemberAvatar] = useState('');
+  const [roomAvatar, setRoomAvatar] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const memberAvatarRef = useRef<HTMLInputElement>(null);
+  const roomAvatarRef = useRef<HTMLInputElement>(null);
+
+  async function pickAvatar(file: File | undefined, setter: (val: string) => void) {
+    if (!file) return;
+    try {
+      const dataUrl = await resizeImageToAvatarDataUrl(file, 160);
+      setter(dataUrl);
+    } catch {
+      setError('Could not process that image. Try a PNG/JPG photo.');
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -47,11 +63,18 @@ export function Lobby({
           setLoading(false);
           return;
         }
-        const room = await api.createRoom(roomName.trim(), memberName.trim(), passcode.trim() || undefined);
+        const room = await api.createRoom(
+          roomName.trim(),
+          memberName.trim(),
+          passcode.trim() || undefined,
+          roomAvatar || undefined,
+          memberAvatar || undefined
+        );
         onEnterRoom({
           code: room.code,
           name: room.name,
           memberName: memberName.trim(),
+          memberAvatar: memberAvatar || undefined,
           passcode: passcode.trim() || undefined,
         });
       } else {
@@ -65,12 +88,14 @@ export function Lobby({
           cleanCode,
           memberName.trim(),
           passcode.trim() || undefined,
-          inviteToken.trim() || undefined
+          inviteToken.trim() || undefined,
+          memberAvatar || undefined
         );
         onEnterRoom({
           code: room.code,
           name: room.name,
           memberName: memberName.trim(),
+          memberAvatar: memberAvatar || undefined,
           passcode: passcode.trim() || undefined,
           inviteToken: inviteToken.trim() || undefined,
         });
@@ -127,7 +152,107 @@ export function Lobby({
 
         {error && <div className="error-banner">{error}</div>}
 
+        <input
+          ref={memberAvatarRef}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(e) => {
+            pickAvatar(e.target.files?.[0], setMemberAvatar);
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={roomAvatarRef}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(e) => {
+            pickAvatar(e.target.files?.[0], setRoomAvatar);
+            e.target.value = '';
+          }}
+        />
+
         <form onSubmit={handleSubmit}>
+          {/* Avatar Pickers Row */}
+          <div style={{ display: 'flex', gap: 14, marginBottom: 14, justifyContent: mode === 'create' ? 'space-between' : 'flex-start', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => memberAvatarRef.current?.click()}
+                title="Set your profile picture"
+                style={{
+                  width: 52,
+                  height: 52,
+                  borderRadius: '50%',
+                  border: '2px dashed var(--border-strong)',
+                  background: 'var(--bg-input)',
+                  padding: 0,
+                  overflow: 'hidden',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                {memberAvatar ? (
+                  <img src={memberAvatar} alt="Your avatar" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                ) : (
+                  <Camera size={20} color="var(--text-muted)" />
+                )}
+              </button>
+              <div>
+                <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>Your Profile Pic</div>
+                <button
+                  type="button"
+                  onClick={() => memberAvatarRef.current?.click()}
+                  style={{ background: 'none', border: 'none', padding: 0, fontSize: '0.75rem', color: 'var(--accent)' }}
+                >
+                  {memberAvatar ? 'Change photo' : 'Upload (optional)'}
+                </button>
+              </div>
+            </div>
+
+            {mode === 'create' && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => roomAvatarRef.current?.click()}
+                  title="Set room profile photo"
+                  style={{
+                    width: 52,
+                    height: 52,
+                    borderRadius: 14,
+                    border: '2px dashed var(--border-strong)',
+                    background: 'var(--bg-input)',
+                    padding: 0,
+                    overflow: 'hidden',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  {roomAvatar ? (
+                    <img src={roomAvatar} alt="Room avatar" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    <ImageIcon size={20} color="var(--text-muted)" />
+                  )}
+                </button>
+                <div>
+                  <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>Room Photo</div>
+                  <button
+                    type="button"
+                    onClick={() => roomAvatarRef.current?.click()}
+                    style={{ background: 'none', border: 'none', padding: 0, fontSize: '0.75rem', color: 'var(--accent)' }}
+                  >
+                    {roomAvatar ? 'Change photo' : 'Upload (optional)'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="field">
             <label htmlFor="member-name">Your Display Name</label>
             <input

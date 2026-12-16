@@ -23,6 +23,7 @@ const SCHEMA_SQL = `
     require_approval INTEGER NOT NULL DEFAULT 0,
     default_role TEXT NOT NULL DEFAULT 'editor',
     storage_mode TEXT NOT NULL DEFAULT 'local',
+    avatar_url TEXT,
     created_at BIGINT NOT NULL
   );
 
@@ -30,6 +31,7 @@ const SCHEMA_SQL = `
     room_code TEXT NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
     member_name TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'editor',
+    avatar_url TEXT,
     joined_at BIGINT NOT NULL,
     PRIMARY KEY (room_code, member_name)
   );
@@ -148,6 +150,8 @@ export async function initDb() {
       ssl: { rejectUnauthorized: false },
     });
     await pgPool.query(SCHEMA_SQL);
+    await pgPool.query(`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS avatar_url TEXT`);
+    await pgPool.query(`ALTER TABLE room_members ADD COLUMN IF NOT EXISTS avatar_url TEXT`);
     await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS msg_type TEXT NOT NULL DEFAULT 'text'`);
     await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_url TEXT`);
     await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS delivered_to TEXT NOT NULL DEFAULT '[]'`);
@@ -172,6 +176,8 @@ export async function initDb() {
     safeAlter(`ALTER TABLE rooms ADD COLUMN require_approval INTEGER NOT NULL DEFAULT 0`);
     safeAlter(`ALTER TABLE rooms ADD COLUMN default_role TEXT NOT NULL DEFAULT 'editor'`);
     safeAlter(`ALTER TABLE rooms ADD COLUMN storage_mode TEXT NOT NULL DEFAULT 'local'`);
+    safeAlter(`ALTER TABLE rooms ADD COLUMN avatar_url TEXT`);
+    safeAlter(`ALTER TABLE room_members ADD COLUMN avatar_url TEXT`);
     safeAlter(`ALTER TABLE items ADD COLUMN thumb_path TEXT`);
     safeAlter(`ALTER TABLE items ADD COLUMN storage_provider TEXT NOT NULL DEFAULT 'local'`);
     safeAlter(`ALTER TABLE items ADD COLUMN file_hash TEXT`);

@@ -737,6 +737,20 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
       <main className="main-area">
         <header className="topbar">
           <div className="room-meta">
+            {room?.avatarUrl && (
+              <img
+                src={room.avatarUrl}
+                alt={room?.name || session.name}
+                style={{
+                  width: 28,
+                  height: 28,
+                  borderRadius: 8,
+                  objectFit: 'cover',
+                  border: '1px solid var(--border-strong)',
+                  flexShrink: 0,
+                }}
+              />
+            )}
             <h2 style={{ margin: 0, fontSize: '1.15rem' }}>{room?.name || session.name}</h2>
             <span className="room-code-pill">
               Code: {session.code}
@@ -795,6 +809,10 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
           <div className="presence-row">
             {onlineMembers.map((m) => {
               const isSelf = m.name.toLowerCase() === session.memberName.toLowerCase();
+              const memberInfo = roomMembers.find(
+                (rm) => rm.member_name.toLowerCase() === m.name.toLowerCase(),
+              );
+              const avatarSrc = memberInfo?.avatar_url || (isSelf ? session.memberAvatar : undefined);
               return (
                 <button
                   key={m.id}
@@ -805,6 +823,19 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
                   onClick={() => !isSelf && openChatChannel(m.name)}
                 >
                   <span className="online-dot" />
+                  {avatarSrc && (
+                    <img
+                      src={avatarSrc}
+                      alt={m.name}
+                      style={{
+                        width: 20,
+                        height: 20,
+                        borderRadius: '50%',
+                        objectFit: 'cover',
+                        flexShrink: 0,
+                      }}
+                    />
+                  )}
                   {m.name}
                   {isSelf ? ' (you)' : ''}
                 </button>

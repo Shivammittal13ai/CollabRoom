@@ -38,19 +38,31 @@ async function request<T>(url: string, options: RequestInit = {}, auth?: AuthCon
 }
 
 export const api = {
-  createRoom(name: string, createdBy: string, passcode?: string) {
+  createRoom(
+    name: string,
+    createdBy: string,
+    passcode?: string,
+    roomAvatar?: string,
+    memberAvatar?: string
+  ) {
     return request<Room>('/api/rooms', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, createdBy, passcode }),
+      body: JSON.stringify({ name, createdBy, passcode, roomAvatar, memberAvatar }),
     });
   },
 
-  joinRoom(code: string, memberName: string, passcode?: string, inviteToken?: string) {
+  joinRoom(
+    code: string,
+    memberName: string,
+    passcode?: string,
+    inviteToken?: string,
+    memberAvatar?: string
+  ) {
     return request<Room>(`/api/rooms/${encodeURIComponent(code)}/join`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ memberName, passcode, inviteToken }),
+      body: JSON.stringify({ memberName, passcode, inviteToken, memberAvatar }),
     });
   },
 

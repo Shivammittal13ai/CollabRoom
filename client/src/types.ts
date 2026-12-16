@@ -18,6 +18,7 @@ export interface Room {
   requireApproval: boolean;
   defaultRole: 'editor' | 'viewer';
   storageMode: StorageMode;
+  avatarUrl?: string | null;
   role?: MemberRole;
   createdAt: number;
 }
@@ -26,6 +27,7 @@ export interface RoomMember {
   room_code: string;
   member_name: string;
   role: MemberRole;
+  avatar_url?: string | null;
   joined_at: number;
 }
 
@@ -146,6 +148,7 @@ export interface SavedSession {
   code: string;
   name: string;
   memberName: string;
+  memberAvatar?: string;
   passcode?: string;
   inviteToken?: string;
 }

@@ -233,7 +233,7 @@ const upload = multer({
 
 // Room creation
 app.post('/api/rooms', async (req, res) => {
-  const { name, createdBy, passcode } = req.body || {};
+  const { name, createdBy, passcode, roomAvatar = null, memberAvatar = null } = req.body || {};
   if (!name?.trim() || !createdBy?.trim()) {
     return res.status(400).json({ error: 'Room name and your display name are required.' });
   }
@@ -249,23 +249,25 @@ app.post('/api/rooms', async (req, res) => {
   const defaultStorageMode = getCloudConfigStatus().configured ? 's3' : 'local';
 
   await db.run(
-    'INSERT INTO rooms (code, name, passcode_hash, created_by, require_approval, default_role, storage_mode, created_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?)',
+    'INSERT INTO rooms (code, name, passcode_hash, created_by, require_approval, default_role, storage_mode, avatar_url, created_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)',
     code,
     name.trim(),
     passcodeHash,
     creator,
     'editor',
     defaultStorageMode,
+    roomAvatar || null,
     now
   );
 
   await db.run(
-    `INSERT INTO room_members (room_code, member_name, role, joined_at)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT (room_code, member_name) DO UPDATE SET role = excluded.role, joined_at = excluded.joined_at`,
+    `INSERT INTO room_members (room_code, member_name, role, avatar_url, joined_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (room_code, member_name) DO UPDATE SET role = excluded.role, avatar_url = COALESCE(excluded.avatar_url, room_members.avatar_url), joined_at = excluded.joined_at`,
     code,
     creator,
     'admin',
+    memberAvatar || null,
     now
   );
 
@@ -279,6 +281,7 @@ app.post('/api/rooms', async (req, res) => {
     requireApproval: false,
     defaultRole: 'editor',
     storageMode: defaultStorageMode,
+    avatarUrl: roomAvatar || null,
     role: 'admin',
     createdAt: now,
   });
@@ -290,7 +293,7 @@ app.post('/api/rooms/:code/join', async (req, res) => {
   const room = await db.get('SELECT * FROM rooms WHERE code = ?', code);
   if (!room) return res.status(404).json({ error: 'Room not found. Check the room code.' });
 
-  const { passcode, memberName, inviteToken } = req.body || {};
+  const { passcode, memberName, inviteToken, memberAvatar = null } = req.body || {};
   const cleanMember = (memberName || 'Member').trim();
   let assignedRole = null;
 
@@ -327,12 +330,13 @@ app.post('/api/rooms/:code/join', async (req, res) => {
   else if (assignedRole) finalRole = assignedRole;
 
   await db.run(
-    `INSERT INTO room_members (room_code, member_name, role, joined_at)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT (room_code, member_name) DO UPDATE SET role = excluded.role, joined_at = excluded.joined_at`,
+    `INSERT INTO room_members (room_code, member_name, role, avatar_url, joined_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (room_code, member_name) DO UPDATE SET role = excluded.role, avatar_url = COALESCE(excluded.avatar_url, room_members.avatar_url), joined_at = excluded.joined_at`,
     code,
     existingMember?.member_name || cleanMember,
     finalRole,
+    memberAvatar || existingMember?.avatar_url || null,
     existingMember?.joined_at || Date.now()
   );
 
@@ -347,6 +351,7 @@ app.post('/api/rooms/:code/join', async (req, res) => {
     requireApproval: Boolean(room.require_approval),
     defaultRole: room.default_role,
     storageMode: room.storage_mode || 'local',
+    avatarUrl: room.avatar_url || null,
     role: finalRole,
     createdAt: room.created_at,
   });
@@ -354,7 +359,7 @@ app.post('/api/rooms/:code/join', async (req, res) => {
 
 // Get full room state
 app.get('/api/rooms/:code', verifyRoomAccess, async (req, res) => {
-  const { code, name, passcode_hash, created_by, require_approval, default_role, storage_mode, created_at } = req.room;
+  const { code, name, passcode_hash, created_by, require_approval, default_role, storage_mode, avatar_url, created_at } = req.room;
   const folders = await db.all('SELECT * FROM folders WHERE room_code = ? ORDER BY created_at ASC', code);
   const rawItems = await db.all('SELECT * FROM items WHERE room_code = ? ORDER BY updated_at DESC', code);
   const allItems = rawItems.map(parseItemRow);
@@ -377,6 +382,7 @@ app.get('/api/rooms/:code', verifyRoomAccess, async (req, res) => {
       requireApproval: Boolean(require_approval),
       defaultRole: default_role,
       storageMode: storage_mode || 'local',
+      avatarUrl: avatar_url || null,
       createdAt: created_at,
     },
     myRole: req.memberRole,
