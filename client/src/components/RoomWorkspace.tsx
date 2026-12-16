@@ -1158,6 +1158,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
         roomCode={session.code}
         auth={auth}
         messages={messages}
+        items={items}
         members={roomMembers}
         onlineMembers={onlineMembers}
         unreadByChannel={unreadByChannel}

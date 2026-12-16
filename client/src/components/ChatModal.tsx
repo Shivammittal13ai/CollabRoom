@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import EmojiPicker, { Theme as EmojiTheme, type EmojiClickData } from 'emoji-picker-react';
-import { Check, CheckCheck, Film, Hash, Lock, MessageCircle, Search, Send, Smile, Sticker, Users, X } from 'lucide-react';
+import { Check, CheckCheck, Download, FileText, Film, FolderOpen, Hash, Image as ImageIcon, Lock, MessageCircle, Paperclip, Search, Send, Smile, Sticker, Users, X } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
-import type { ChatMessage, PresenceMember, RoomMember } from '../types';
+import type { ChatMessage, PresenceMember, RoomItem, RoomMember } from '../types';
 import { Modal } from './Modal';
 
 interface ChatModalProps {
@@ -12,6 +12,7 @@ interface ChatModalProps {
   roomCode: string;
   auth: AuthContext;
   messages: ChatMessage[];
+  items: RoomItem[];
   members: RoomMember[];
   onlineMembers: PresenceMember[];
   unreadByChannel: Record<string, number>;
@@ -125,6 +126,7 @@ export function ChatModal({
   roomCode,
   auth,
   messages,
+  items,
   members,
   onlineMembers,
   unreadByChannel,
@@ -134,13 +136,15 @@ export function ChatModal({
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [typingUser, setTypingUser] = useState<string | null>(null);
-  const [pickerTab, setPickerTab] = useState<'none' | 'emoji' | 'gif' | 'sticker'>('none');
+  const [pickerTab, setPickerTab] = useState<'none' | 'emoji' | 'gif' | 'sticker' | 'attach'>('none');
   const [stickerPackIdx, setStickerPackIdx] = useState(0);
   const [gifQuery, setGifQuery] = useState('');
   const [gifs, setGifs] = useState<Array<{ id: string; title: string; url: string }>>([]);
   const [customGifUrl, setCustomGifUrl] = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastTypingEmitRef = useRef(0);
+  const mediaInputRef = useRef<HTMLInputElement>(null);
+  const docInputRef = useRef<HTMLInputElement>(null);
 
   const isLightTheme = document.documentElement.getAttribute('data-theme') === 'gallery';
 
@@ -296,8 +300,43 @@ export function ChatModal({
     }
   }
 
-  function togglePicker(tab: 'emoji' | 'gif' | 'sticker') {
+  function togglePicker(tab: 'emoji' | 'gif' | 'sticker' | 'attach') {
     setPickerTab((curr) => (curr === tab ? 'none' : tab));
+  }
+
+  async function handleFileAttachment(fileList: FileList | null) {
+    if (!fileList || !fileList.length || sending) return;
+    setPickerTab('none');
+    setSending(true);
+    try {
+      for (const file of Array.from(fileList)) {
+        await api.sendAttachment(
+          roomCode,
+          file,
+          activeChannel === 'group' ? null : activeChannel,
+          auth
+        );
+      }
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleShareRoomItem(item: RoomItem) {
+    if (sending) return;
+    setPickerTab('none');
+    setSending(true);
+    try {
+      await api.sendMessage(
+        roomCode,
+        item.title,
+        activeChannel === 'group' ? null : activeChannel,
+        auth,
+        { msgType: item.kind, mediaUrl: item.url }
+      );
+    } finally {
+      setSending(false);
+    }
   }
 
   return (
@@ -450,25 +489,53 @@ export function ChatModal({
                       color: isMe ? '#fff' : 'var(--text)',
                       border: isMe ? 'none' : '1px solid var(--border)',
                       borderRadius: 12,
-                      padding: m.msg_type === 'gif' ? '6px' : '8px 12px',
+                      padding: m.msg_type === 'gif' || m.msg_type === 'image' || m.msg_type === 'video' ? '6px' : '8px 12px',
                       fontSize: '0.88rem',
                     }}
                   >
                     {!isMe && (
-                      <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--accent-text)', marginBottom: 3, padding: m.msg_type === 'gif' ? '0 4px' : 0 }}>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--accent-text)', marginBottom: 3, padding: m.msg_type === 'gif' || m.msg_type === 'image' || m.msg_type === 'video' ? '0 4px' : 0 }}>
                         {m.sender}
                       </div>
                     )}
-                    {m.msg_type === 'gif' && m.media_url ? (
-                      <img
+                    {(m.msg_type === 'gif' || m.msg_type === 'image') && m.media_url ? (
+                      <a href={m.media_url} target="_blank" rel="noreferrer" style={{ display: 'block' }}>
+                        <img
+                          src={m.media_url}
+                          alt={m.body || 'Image'}
+                          style={{ maxWidth: 250, maxHeight: 210, borderRadius: 8, display: 'block' }}
+                        />
+                      </a>
+                    ) : m.msg_type === 'video' && m.media_url ? (
+                      <video
                         src={m.media_url}
-                        alt={m.body || 'GIF'}
-                        style={{ maxWidth: 240, maxHeight: 190, borderRadius: 8, display: 'block' }}
+                        controls
+                        playsInline
+                        style={{ maxWidth: 260, maxHeight: 200, borderRadius: 8, display: 'block' }}
                       />
+                    ) : m.msg_type === 'file' && m.media_url ? (
+                      <a
+                        href={m.media_url}
+                        download={m.body || 'attachment'}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
+                          padding: '6px 8px',
+                          borderRadius: 8,
+                          background: isMe ? 'rgba(0,0,0,0.18)' : 'var(--bg-hover)',
+                          color: 'inherit',
+                          textDecoration: 'none',
+                        }}
+                      >
+                        <FileText size={22} />
+                        <span style={{ fontWeight: 500, wordBreak: 'break-all', flex: 1 }}>{m.body || 'Document'}</span>
+                        <Download size={15} />
+                      </a>
                     ) : (
                       <div style={{ wordBreak: 'break-word' }}>{m.body}</div>
                     )}
-                    <div style={{ fontSize: '0.68rem', opacity: 0.85, marginTop: 3, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4, padding: m.msg_type === 'gif' ? '0 4px' : 0 }}>
+                    <div style={{ fontSize: '0.68rem', opacity: 0.85, marginTop: 3, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4, padding: m.msg_type === 'gif' || m.msg_type === 'image' || m.msg_type === 'video' ? '0 4px' : 0 }}>
                       <span>{new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                       {isMe && <MessageTicks message={m} myName={auth.memberName} />}
                     </div>
@@ -608,8 +675,72 @@ export function ChatModal({
                     </div>
                   </div>
                 )}
+
+                {pickerTab === 'attach' && (
+                  <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 12, maxHeight: 280, overflowY: 'auto' }}>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => mediaInputRef.current?.click()}
+                      >
+                        <ImageIcon size={15} /> Photo / Video from Device
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => docInputRef.current?.click()}
+                      >
+                        <FileText size={15} /> Document / Any File
+                      </button>
+                    </div>
+
+                    {items.filter((i) => i.status === 'approved').length > 0 && (
+                      <div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 5 }}>
+                          <FolderOpen size={13} /> Or share from Room Library:
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                          {items.filter((i) => i.status === 'approved').slice(0, 12).map((it) => (
+                            <button
+                              key={it.id}
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                              onClick={() => handleShareRoomItem(it)}
+                            >
+                              {it.kind === 'image' ? '🖼️' : it.kind === 'video' ? '🎬' : '📄'} {it.title}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
+
+            <input
+              ref={mediaInputRef}
+              type="file"
+              accept="image/*,video/*"
+              multiple
+              hidden
+              onChange={(e) => {
+                handleFileAttachment(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <input
+              ref={docInputRef}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                handleFileAttachment(e.target.files);
+                e.target.value = '';
+              }}
+            />
 
             <form onSubmit={handleSend} style={{ display: 'flex', gap: 6, marginTop: 10, alignItems: 'center' }}>
               <button
@@ -635,6 +766,14 @@ export function ChatModal({
                 title="Stickers"
               >
                 <Sticker size={15} />
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${pickerTab === 'attach' ? 'btn-primary' : ''}`}
+                onClick={() => togglePicker('attach')}
+                title="Send Attachment"
+              >
+                <Paperclip size={15} />
               </button>
               <input
                 className="input"

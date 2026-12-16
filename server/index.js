@@ -70,6 +70,25 @@ app.get('/api/s3-file/:itemId', async (req, res) => {
   }
 });
 
+app.get('/api/s3-chat-file/:roomCode/:filename', async (req, res) => {
+  try {
+    const key = `${req.params.roomCode}/${req.params.filename}`;
+    const obj = await getFromCloud(key);
+    res.setHeader('Content-Type', obj.ContentType || 'application/octet-stream');
+    res.setHeader('Cache-Control', 'public, max-age=31536000');
+    if (obj.Body && typeof obj.Body.pipe === 'function') {
+      obj.Body.pipe(res);
+    } else if (obj.Body && typeof obj.Body.transformToByteArray === 'function') {
+      const bytes = await obj.Body.transformToByteArray();
+      res.send(Buffer.from(bytes));
+    } else {
+      res.status(500).end('Empty stream');
+    }
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Failed to fetch attachment' });
+  }
+});
+
 const ROLE_RANK = { viewer: 1, editor: 2, admin: 3 };
 
 async function logActivity(roomCode, actor, action, targetTitle = '', details = '') {
@@ -1033,11 +1052,11 @@ app.get('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
 
 app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
   const { body, recipient, sender, msgType = 'text', mediaUrl = null } = req.body || {};
-  const validType = ['text', 'gif', 'sticker'].includes(msgType) ? msgType : 'text';
+  const validType = ['text', 'gif', 'sticker', 'image', 'video', 'file'].includes(msgType) ? msgType : 'text';
   if (validType === 'text' && !body?.trim()) {
     return res.status(400).json({ error: 'Message cannot be empty.' });
   }
-  if ((validType === 'gif' || validType === 'sticker') && !mediaUrl && !body?.trim()) {
+  if (validType !== 'text' && !mediaUrl && !body?.trim()) {
     return res.status(400).json({ error: 'Media or sticker content is required.' });
   }
 
@@ -1067,6 +1086,69 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     msg_type: validType,
     media_url: mediaUrl ? String(mediaUrl) : null,
     body: body ? String(body).trim() : '',
+    delivered_to: JSON.stringify(deliveredList),
+    read_by: '[]',
+    created_at: Date.now(),
+  };
+
+  await db.run(
+    'INSERT INTO messages (id, room_code, sender, recipient, msg_type, media_url, body, delivered_to, read_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    msg.id,
+    msg.room_code,
+    msg.sender,
+    msg.recipient,
+    msg.msg_type,
+    msg.media_url,
+    msg.body,
+    msg.delivered_to,
+    msg.read_by,
+    msg.created_at
+  );
+
+  if (cleanRecipient) {
+    io.to(`user:${req.room.code}:${cleanSender.toLowerCase()}`)
+      .to(`user:${req.room.code}:${cleanRecipient.toLowerCase()}`)
+      .emit('chat:message', msg);
+  } else {
+    io.to(req.room.code).emit('chat:message', msg);
+  }
+  res.status(201).json(msg);
+});
+
+app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single('file'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Attachment file is required.' });
+  const cleanSender = (req.body.sender || req.memberName || 'Member').trim();
+  const cleanRecipient = req.body.recipient?.trim() ? req.body.recipient.trim() : null;
+  const kind = classifyMime(req.file.mimetype, req.file.originalname);
+  const relPath = `${req.room.code}/${req.file.filename}`;
+  const stored = await uploadToCloudIfEnabled(req.room.storage_mode, req.file.path, relPath, req.file.mimetype);
+  const mediaUrl =
+    stored.provider === 's3'
+      ? `/api/s3-chat-file/${req.room.code}/${req.file.filename}`
+      : `/uploads/${relPath}`;
+
+  const deliveredList = [];
+  const onlineMap = roomMembers.get(req.room.code);
+  if (onlineMap) {
+    const seen = new Set();
+    for (const m of onlineMap.values()) {
+      const lower = m.name.toLowerCase();
+      if (lower === cleanSender.toLowerCase() || seen.has(lower)) continue;
+      if (!cleanRecipient || lower === cleanRecipient.toLowerCase()) {
+        seen.add(lower);
+        deliveredList.push(m.name);
+      }
+    }
+  }
+
+  const msg = {
+    id: crypto.randomUUID(),
+    room_code: req.room.code,
+    sender: cleanSender,
+    recipient: cleanRecipient,
+    msg_type: kind,
+    media_url: mediaUrl,
+    body: req.file.originalname,
     delivered_to: JSON.stringify(deliveredList),
     read_by: '[]',
     created_at: Date.now(),

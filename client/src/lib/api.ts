@@ -344,7 +344,7 @@ export const api = {
     body: string,
     recipient: string | null,
     auth: AuthContext,
-    options?: { msgType?: 'text' | 'gif' | 'sticker'; mediaUrl?: string }
+    options?: { msgType?: 'text' | 'gif' | 'sticker' | 'image' | 'video' | 'file'; mediaUrl?: string }
   ) {
     return request<ChatMessage>(
       `/api/rooms/${encodeURIComponent(code)}/messages`,
@@ -359,6 +359,18 @@ export const api = {
           mediaUrl: options?.mediaUrl || null,
         }),
       },
+      auth
+    );
+  },
+
+  sendAttachment(code: string, file: File, recipient: string | null, auth: AuthContext) {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('sender', auth.memberName);
+    if (recipient) formData.append('recipient', recipient);
+    return request<ChatMessage>(
+      `/api/rooms/${encodeURIComponent(code)}/messages/attachment`,
+      { method: 'POST', body: formData },
       auth
     );
   },
