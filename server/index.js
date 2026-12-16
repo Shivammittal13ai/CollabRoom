@@ -1827,11 +1827,19 @@ io.on('connection', (socket) => {
     socket.data.callMode = mode;
     socket.data.callType = callType === 'video' ? 'video' : 'audio';
     socket.data.callTarget = target;
-    io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:accepted', {
-      acceptor,
-      mode,
-      callType: socket.data.callType,
-    });
+    if (mode === 'group') {
+      socket.to(code).emit('call:accepted', {
+        acceptor,
+        mode,
+        callType: socket.data.callType,
+      });
+    } else {
+      io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:accepted', {
+        acceptor,
+        mode,
+        callType: socket.data.callType,
+      });
+    }
   });
 
   socket.on('call:decline', ({ roomCode, target, decliner }) => {

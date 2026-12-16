@@ -315,6 +315,8 @@ export function VoiceCallOverlay({
     };
 
     const onAccepted = async ({ acceptor }: { acceptor: string }) => {
+      if (!inCall || !acceptor) return;
+      if (acceptor.toLowerCase() === memberName.toLowerCase()) return;
       callMetaRef.current.accepted = true;
       try {
         const stream = await ensureLocalMic(callMetaRef.current.callType);
@@ -343,6 +345,7 @@ export function VoiceCallOverlay({
     };
 
     const onOffer = async ({ sender, sdp }: { sender: string; sdp: RTCSessionDescriptionInit }) => {
+      if (!inCall || !sender) return;
       try {
         const stream = await ensureLocalMic(callMetaRef.current.callType);
         const pc = createPeer(sender, stream);
