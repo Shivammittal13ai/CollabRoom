@@ -16,6 +16,7 @@ interface AdminModalProps {
     requireApproval: boolean;
     defaultRole: 'editor' | 'viewer';
     storageMode: StorageMode;
+    isSleeping?: boolean;
     cloudStatus: CloudStatus;
   }) => void;
   onMembersUpdated: (members: RoomMember[]) => void;
@@ -267,6 +268,22 @@ export function AdminModal({
                   type="checkbox"
                   checked={room.requireApproval}
                   onChange={handleToggleApproval}
+                />
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.85rem', cursor: 'pointer' }}>
+                <span>Room Sleep Mode (hold members in waiting lobby)</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(room.isSleeping)}
+                  onChange={async () => {
+                    setError('');
+                    try {
+                      const updated = await api.updateRoomSettings(room.code, { isSleeping: !room.isSleeping }, auth);
+                      onSettingsUpdated(updated);
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Failed to toggle sleep mode');
+                    }
+                  }}
                 />
               </label>
               <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.85rem' }}>

@@ -18,6 +18,7 @@ export interface Room {
   requireApproval: boolean;
   defaultRole: 'editor' | 'viewer';
   storageMode: StorageMode;
+  isSleeping?: boolean;
   avatarUrl?: string | null;
   role?: MemberRole;
   createdAt: number;

@@ -235,6 +235,12 @@ async function verifyRoomAccess(req, res, next) {
     req.room = room;
     req.memberName = memberName;
     req.memberRole = await getMemberRole(code, memberName, room);
+    if (Boolean(room.is_sleeping) && req.memberRole !== 'admin' && req.method !== 'GET') {
+      return res.status(423).json({
+        error: 'Room is in Sleep Mode. Waiting for Admin to wake the room.',
+        isSleeping: true,
+      });
+    }
     next();
   } catch (err) {
     next(err);
@@ -428,6 +434,7 @@ app.post('/api/rooms/:code/join', async (req, res) => {
     requireApproval: Boolean(room.require_approval),
     defaultRole: room.default_role,
     storageMode: room.storage_mode || 'local',
+    isSleeping: Boolean(room.is_sleeping),
     avatarUrl: room.avatar_url || null,
     role: finalRole,
     createdAt: room.created_at,
@@ -436,7 +443,7 @@ app.post('/api/rooms/:code/join', async (req, res) => {
 
 // Get full room state
 app.get('/api/rooms/:code', verifyRoomAccess, async (req, res) => {
-  const { code, name, passcode_hash, created_by, require_approval, default_role, storage_mode, avatar_url, created_at } = req.room;
+  const { code, name, passcode_hash, created_by, require_approval, default_role, storage_mode, is_sleeping, avatar_url, created_at } = req.room;
   const folders = await db.all('SELECT * FROM folders WHERE room_code = ? ORDER BY created_at ASC', code);
   const rawItems = await db.all('SELECT * FROM items WHERE room_code = ? ORDER BY updated_at DESC', code);
   const allItems = rawItems.map(parseItemRow);
@@ -467,6 +474,7 @@ app.get('/api/rooms/:code', verifyRoomAccess, async (req, res) => {
         requireApproval: Boolean(require_approval),
         defaultRole: default_role,
         storageMode: storage_mode || 'local',
+        isSleeping: Boolean(is_sleeping),
         avatarUrl: avatar_url || null,
         createdAt: created_at,
       },
@@ -597,19 +605,21 @@ app.delete('/api/rooms/:code', verifyRoomAccess, requireRole('admin'), async (re
 
 // Room settings & Cloud Storage config (Admin only)
 app.patch('/api/rooms/:code/settings', verifyRoomAccess, requireRole('admin'), async (req, res) => {
-  const { requireApproval, defaultRole, storageMode, cloudConfig } = req.body || {};
+  const { requireApproval, defaultRole, storageMode, isSleeping, cloudConfig } = req.body || {};
   if (cloudConfig && typeof cloudConfig === 'object') {
     updateCloudConfig(cloudConfig);
   }
   const nextApproval = requireApproval !== undefined ? (requireApproval ? 1 : 0) : req.room.require_approval;
   const nextDefaultRole = ['editor', 'viewer'].includes(defaultRole) ? defaultRole : req.room.default_role;
   const nextStorageMode = ['local', 's3'].includes(storageMode) ? storageMode : (req.room.storage_mode || 'local');
+  const nextSleeping = isSleeping !== undefined ? (isSleeping ? 1 : 0) : (req.room.is_sleeping || 0);
 
   await db.run(
-    'UPDATE rooms SET require_approval = ?, default_role = ?, storage_mode = ? WHERE code = ?',
+    'UPDATE rooms SET require_approval = ?, default_role = ?, storage_mode = ?, is_sleeping = ? WHERE code = ?',
     nextApproval,
     nextDefaultRole,
     nextStorageMode,
+    nextSleeping,
     req.room.code
   );
 
@@ -617,9 +627,19 @@ app.patch('/api/rooms/:code/settings', verifyRoomAccess, requireRole('admin'), a
     requireApproval: Boolean(nextApproval),
     defaultRole: nextDefaultRole,
     storageMode: nextStorageMode,
+    isSleeping: Boolean(nextSleeping),
     cloudStatus: getCloudConfigStatus(),
   };
   io.to(req.room.code).emit('room:settings', updated);
+  if (isSleeping !== undefined) {
+    io.to(req.room.code).emit('room:sleep_changed', { isSleeping: Boolean(nextSleeping) });
+    await logActivity(
+      req.room.code,
+      req.memberName,
+      nextSleeping ? 'enabled_sleep_mode' : 'disabled_sleep_mode',
+      req.room.name
+    );
+  }
   res.json(updated);
 });
 

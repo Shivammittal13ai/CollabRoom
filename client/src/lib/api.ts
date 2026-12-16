@@ -137,6 +137,7 @@ export const api = {
       requireApproval?: boolean;
       defaultRole?: 'editor' | 'viewer';
       storageMode?: StorageMode;
+      isSleeping?: boolean;
       cloudConfig?: {
         endpoint?: string;
         region?: string;
@@ -152,6 +153,7 @@ export const api = {
       requireApproval: boolean;
       defaultRole: 'editor' | 'viewer';
       storageMode: StorageMode;
+      isSleeping?: boolean;
       cloudStatus: CloudStatus;
     }>(
       `/api/rooms/${encodeURIComponent(code)}/settings`,

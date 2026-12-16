@@ -19,11 +19,13 @@ import {
   Layers,
   LogOut,
   MessageCircle,
+  Moon,
   Music,
   Play,
   Search,
   Shield,
   Sparkles,
+  Sun,
   Trash2,
   UploadCloud,
   Users,
@@ -496,6 +498,31 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       onRoomMetaUpdated?.(session.code, name);
       showToast(`Room updated: ${name}`);
     };
+    const onRoomSleepChanged = ({ isSleeping }: { isSleeping: boolean }) => {
+      setRoom((prev) => (prev ? { ...prev, isSleeping } : prev));
+      if (!isSleeping) {
+        showToast('Room is now awake! Joining live room...');
+        api
+          .getRoomState(session.code, auth)
+          .then((data) => {
+            if (!mounted) return;
+            setRoom(data.room);
+            setMyRole(data.myRole);
+            setRoomMembers(data.members);
+            setFolders(data.folders);
+            setItems(data.items);
+            setActivities(data.activities || []);
+          })
+          .catch(() => {});
+        api.getMessages(session.code, auth).then((msgs) => {
+          if (mounted) setMessages(msgs);
+        }).catch(() => {});
+      } else if (myRoleRef.current !== 'admin') {
+        showToast('Admin put this room into Sleep Mode.');
+        setShowChat(false);
+        setMiniChat((prev) => ({ ...prev, open: false }));
+      }
+    };
     const onEditRequestsUpdated = (list: RoomEditRequest[]) => {
       setRoomEditRequests(list);
       if (list.length > 0 && myRole === 'admin') {
@@ -521,6 +548,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
     socket.on('chat:message_deleted', onChatDeleted);
     socket.on('room:deleted', onRoomDeletedEvent);
     socket.on('room:updated', onRoomUpdated);
+    socket.on('room:sleep_changed', onRoomSleepChanged);
     socket.on('room:edit_requests_updated', onEditRequestsUpdated);
 
     return () => {
@@ -543,6 +571,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       socket.off('chat:message_deleted', onChatDeleted);
       socket.off('room:deleted', onRoomDeletedEvent);
       socket.off('room:updated', onRoomUpdated);
+      socket.off('room:sleep_changed', onRoomSleepChanged);
       socket.off('room:edit_requests_updated', onEditRequestsUpdated);
     };
   }, [session.code, session.memberName, auth, showToast]);
@@ -810,6 +839,121 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
     });
   }
 
+  async function handleToggleSleepMode() {
+    if (!room || myRole !== 'admin') return;
+    try {
+      const updated = await api.updateRoomSettings(room.code, { isSleeping: !room.isSleeping }, auth);
+      setRoom((prev) => (prev ? { ...prev, ...updated } : prev));
+      showToast(updated.isSleeping ? 'Room is now in Sleep Mode' : 'Room is awake!');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to toggle sleep mode');
+    }
+  }
+
+  if (room?.isSleeping && myRole !== 'admin') {
+    return (
+      <div
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 20,
+        }}
+      >
+        <div
+          style={{
+            width: '100%',
+            maxWidth: 460,
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border-strong)',
+            borderRadius: 20,
+            padding: 28,
+            textAlign: 'center',
+            boxShadow: '0 24px 60px rgba(0, 0, 0, 0.5)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 14,
+          }}
+        >
+          <div
+            style={{
+              width: 64,
+              height: 64,
+              borderRadius: '50%',
+              background: 'rgba(99, 102, 241, 0.16)',
+              border: '1px solid rgba(99, 102, 241, 0.4)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Moon size={30} color="var(--accent-text)" />
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'center' }}>
+            {room.avatarUrl && (
+              <img
+                src={room.avatarUrl}
+                alt={room.name}
+                style={{ width: 28, height: 28, borderRadius: 8, objectFit: 'cover' }}
+              />
+            )}
+            <h2 style={{ margin: 0, fontSize: '1.2rem' }}>{room.name}</h2>
+          </div>
+
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '4px 12px',
+              borderRadius: 999,
+              background: 'rgba(245, 158, 11, 0.14)',
+              border: '1px solid rgba(245, 158, 11, 0.4)',
+              color: '#fcd34d',
+              fontSize: '0.78rem',
+              fontWeight: 600,
+            }}
+          >
+            Room is in Sleep Mode
+          </div>
+
+          <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-muted)', lineHeight: 1.55 }}>
+            The Room Admin has temporarily paused this room. You are in the <strong>Waiting Lobby</strong> as{' '}
+            <strong>{session.memberName}</strong> — as soon as the Admin wakes the room up, you will enter automatically.
+          </p>
+
+          <div
+            style={{
+              width: '100%',
+              padding: '10px 14px',
+              borderRadius: 12,
+              background: 'var(--bg-elevated)',
+              border: '1px solid var(--border)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              fontSize: '0.8rem',
+              color: 'var(--text-muted)',
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span className="online-dot" style={{ background: '#22c55e' }} />
+              Connected · Waiting for Admin
+            </span>
+            <span>Code: {session.code}</span>
+          </div>
+
+          <button type="button" className="btn btn-sm" onClick={onLeave}>
+            <LogOut size={14} /> Back to Home
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="workspace">
       <aside className="sidebar">
@@ -1071,9 +1215,25 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
               {soundEnabled ? <Bell size={14} /> : <BellOff size={14} />}
             </button>
             {myRole === 'admin' && (
-              <button type="button" className="btn btn-sm btn-primary" onClick={() => setShowAdmin(true)}>
-                <Shield size={14} /> Admin{roomEditRequests.length > 0 ? ` (${roomEditRequests.length})` : ''}
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={handleToggleSleepMode}
+                  title={room?.isSleeping ? 'Wake room up so waiting members can enter' : 'Put room into Sleep Mode'}
+                  style={
+                    room?.isSleeping
+                      ? { background: 'rgba(245, 158, 11, 0.18)', borderColor: 'rgba(245, 158, 11, 0.5)', color: '#fcd34d' }
+                      : undefined
+                  }
+                >
+                  {room?.isSleeping ? <Sun size={14} /> : <Moon size={14} />}
+                  {room?.isSleeping ? 'Wake Room' : 'Sleep'}
+                </button>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => setShowAdmin(true)}>
+                  <Shield size={14} /> Admin{roomEditRequests.length > 0 ? ` (${roomEditRequests.length})` : ''}
+                </button>
+              </>
             )}
             <ThemeSwitcher theme={theme} onChange={onChangeTheme} />
           </div>
@@ -1117,6 +1277,25 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
         </header>
 
         <div className="content-body">
+          {room?.isSleeping && myRole === 'admin' && (
+            <div
+              className="editor-controls"
+              style={{
+                justifyContent: 'space-between',
+                borderColor: 'rgba(245, 158, 11, 0.5)',
+                background: 'rgba(245, 158, 11, 0.12)',
+              }}
+            >
+              <span style={{ fontSize: '0.84rem', display: 'inline-flex', alignItems: 'center', gap: 8, color: '#fcd34d' }}>
+                <Moon size={15} />
+                <strong>Sleep Mode Active:</strong> Other members are in the waiting lobby and cannot perform any actions.
+              </span>
+              <button type="button" className="btn btn-sm btn-primary" onClick={handleToggleSleepMode}>
+                <Sun size={14} /> Wake Up Room
+              </button>
+            </div>
+          )}
+
           {(!isOnline || offlineCount > 0) && (
             <div
               className="editor-controls"
