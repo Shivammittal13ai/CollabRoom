@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import mammoth from 'mammoth';
 import { readSheet } from 'read-excel-file/browser';
 import { FileArchive, FileCode, FileSpreadsheet, FileText, Music, Pause, Play, Presentation, Repeat, RotateCcw, RotateCw, Volume2, VolumeX } from 'lucide-react';
 
@@ -38,9 +39,12 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
     ext === 'ODS' ||
     mimeType.includes('spreadsheet') ||
     mimeType.includes('excel');
-  const isDoc =
-    ext === 'DOC' ||
+  const isDocx =
     ext === 'DOCX' ||
+    mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const isDoc =
+    isDocx ||
+    ext === 'DOC' ||
     ext === 'RTF' ||
     ext === 'ODT' ||
     mimeType.includes('wordprocessing') ||
@@ -58,6 +62,7 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
 
   const [sheetRows, setSheetRows] = useState<string[][] | null>(null);
   const [textSnippet, setTextSnippet] = useState<string | null>(null);
+  const [docxHtml, setDocxHtml] = useState<string | null>(null);
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [audioSpeed, setAudioSpeed] = useState(1);
   const [audioLoop, setAudioLoop] = useState(false);
@@ -119,6 +124,17 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
           }
         })
         .catch(() => {});
+    } else if (isDocx) {
+      fetch(url)
+        .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject()))
+        .then(async (arrayBuffer) => {
+          if (cancelled) return;
+          const result = await mammoth.convertToHtml({ arrayBuffer });
+          if (!cancelled && result?.value) {
+            setDocxHtml(result.value);
+          }
+        })
+        .catch(() => {});
     } else if (isText) {
       fetch(url)
         .then((res) => (res.ok ? res.text() : Promise.reject()))
@@ -133,7 +149,7 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
     return () => {
       cancelled = true;
     };
-  }, [url, isXlsx, isCsv, isText, mode]);
+  }, [url, isXlsx, isCsv, isDocx, isText, mode]);
 
   // Live Excel / CSV Miniature Grid Preview
   if (isSpreadsheet && sheetRows && sheetRows.length > 0) {
@@ -217,6 +233,53 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
             </tbody>
           </table>
         </div>
+      </div>
+    );
+  }
+
+  // Live Word (.docx) Document Preview
+  if (isDocx && docxHtml) {
+    return (
+      <div
+        style={{
+          width: '100%',
+          height: '100%',
+          background: '#ffffff',
+          color: '#1e293b',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          style={{
+            background: '#1d4ed8',
+            color: '#ffffff',
+            padding: '5px 10px',
+            fontSize: '0.66rem',
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexShrink: 0,
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <FileText size={13} />
+            DOCX PREVIEW
+          </span>
+          <span style={{ opacity: 0.85, fontWeight: 500 }}>Word</span>
+        </div>
+        <div
+          className={`docx-preview ${mode}`}
+          style={{
+            padding: mode === 'full' ? '16px 20px' : '8px 10px',
+            overflow: mode === 'full' ? 'auto' : 'hidden',
+            flex: 1,
+            minHeight: 0,
+          }}
+          dangerouslySetInnerHTML={{ __html: docxHtml }}
+        />
       </div>
     );
   }

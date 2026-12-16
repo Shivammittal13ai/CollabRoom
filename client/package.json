@@ -11,6 +11,7 @@
   "dependencies": {
     "emoji-picker-react": "^5.2.0",
     "lucide-react": "^0.475.0",
+    "mammoth": "^1.13.1",
     "pdfjs-dist": "^6.5.438",
     "picsroom": "file:..",
     "react": "^19.0.0",
