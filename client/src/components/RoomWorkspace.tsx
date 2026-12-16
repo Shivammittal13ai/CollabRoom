@@ -326,6 +326,12 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
         })
       );
     };
+    const onChatUpdated = (updated: ChatMessage) => {
+      setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+    };
+    const onChatDeleted = ({ id }: { id: string }) => {
+      setMessages((prev) => prev.filter((m) => m.id !== id));
+    };
 
     socket.on('connect', joinRoom);
     socket.on('room:presence', onPresence);
@@ -341,6 +347,8 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
     socket.on('activity:added', onActivityAdded);
     socket.on('chat:message', onChatMessage);
     socket.on('chat:receipts_updated', onChatReceipts);
+    socket.on('chat:message_updated', onChatUpdated);
+    socket.on('chat:message_deleted', onChatDeleted);
 
     return () => {
       mounted = false;
@@ -358,6 +366,8 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
       socket.off('activity:added', onActivityAdded);
       socket.off('chat:message', onChatMessage);
       socket.off('chat:receipts_updated', onChatReceipts);
+      socket.off('chat:message_updated', onChatUpdated);
+      socket.off('chat:message_deleted', onChatDeleted);
     };
   }, [session.code, session.memberName, auth, showToast]);
 
@@ -1163,6 +1173,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
         open={showChat}
         onClose={() => setShowChat(false)}
         roomCode={session.code}
+        myRole={myRole}
         auth={auth}
         messages={messages}
         items={items}

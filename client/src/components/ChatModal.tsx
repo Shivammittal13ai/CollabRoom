@@ -1,15 +1,42 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import EmojiPicker, { Theme as EmojiTheme, type EmojiClickData } from 'emoji-picker-react';
-import { Check, CheckCheck, Download, FileText, Film, FolderOpen, Hash, Image as ImageIcon, Lock, MessageCircle, Mic, Paperclip, Search, Send, Smile, Sticker, Trash2, Users, X } from 'lucide-react';
+import {
+  Check,
+  CheckCheck,
+  Copy,
+  Download,
+  FileText,
+  Film,
+  FolderOpen,
+  Forward,
+  Hash,
+  Image as ImageIcon,
+  Info,
+  Lock,
+  MessageCircle,
+  Mic,
+  Paperclip,
+  Pin,
+  Reply,
+  Search,
+  Send,
+  Smile,
+  Star,
+  Sticker,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
-import type { ChatMessage, PresenceMember, RoomItem, RoomMember } from '../types';
+import type { ChatMessage, MemberRole, PresenceMember, RoomItem, RoomMember } from '../types';
 import { Modal } from './Modal';
 
 interface ChatModalProps {
   open: boolean;
   onClose: () => void;
   roomCode: string;
+  myRole: MemberRole;
   auth: AuthContext;
   messages: ChatMessage[];
   items: RoomItem[];
@@ -87,16 +114,22 @@ const STICKER_PACKS: Array<{ name: string; icon: string; items: StickerItem[] }>
 ];
 
 const GIF_QUICK_TAGS = ['Trending', 'Hello', 'Laugh', 'Love', 'Party', 'Yes', 'Wow', 'Thanks'];
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 
-function parseReceiptList(val?: string | string[]): string[] {
+function parseList(val?: string | string[]): string[] {
   if (Array.isArray(val)) return val;
   try { return JSON.parse(val || '[]'); } catch { return []; }
 }
 
+function parseReactions(val?: string | Record<string, string[]>): Record<string, string[]> {
+  if (val && typeof val === 'object') return val;
+  try { return JSON.parse(val || '{}'); } catch { return {}; }
+}
+
 function MessageTicks({ message, myName, lightBg = false }: { message: ChatMessage; myName: string; lightBg?: boolean }) {
   const me = myName.toLowerCase();
-  const readBy = parseReceiptList(message.read_by).filter((n) => n.toLowerCase() !== me);
-  const deliveredTo = parseReceiptList(message.delivered_to).filter((n) => n.toLowerCase() !== me);
+  const readBy = parseList(message.read_by).filter((n) => n.toLowerCase() !== me);
+  const deliveredTo = parseList(message.delivered_to).filter((n) => n.toLowerCase() !== me);
   const baseColor = lightBg ? 'var(--text-muted)' : 'rgba(255,255,255,0.78)';
 
   if (readBy.length > 0) {
@@ -124,6 +157,7 @@ export function ChatModal({
   open,
   onClose,
   roomCode,
+  myRole,
   auth,
   messages,
   items,
@@ -141,6 +175,13 @@ export function ChatModal({
   const [gifQuery, setGifQuery] = useState('');
   const [gifs, setGifs] = useState<Array<{ id: string; title: string; url: string }>>([]);
   const [customGifUrl, setCustomGifUrl] = useState('');
+
+  // WhatsApp-style Message Context Menu + Reply + Forward + Info
+  const [menuMsgId, setMenuMsgId] = useState<string | null>(null);
+  const [replyTo, setReplyTo] = useState<{ id: string; sender: string; body: string } | null>(null);
+  const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null);
+  const [infoMsg, setInfoMsg] = useState<ChatMessage | null>(null);
+
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const lastTypingEmitRef = useRef(0);
@@ -233,12 +274,22 @@ export function ChatModal({
     });
   }, [messages, activeChannel, auth.memberName]);
 
+  const pinnedMessages = useMemo(
+    () => visibleMessages.filter((m) => Boolean(m.pinned)),
+    [visibleMessages]
+  );
+
+  const activeMenuMsg = useMemo(
+    () => visibleMessages.find((m) => m.id === menuMsgId) || null,
+    [visibleMessages, menuMsgId]
+  );
+
   useEffect(() => {
     if (open) {
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
       const hasUnread = visibleMessages.some((m) => {
         if (m.sender.toLowerCase() === auth.memberName.toLowerCase()) return false;
-        const reads = parseReceiptList(m.read_by);
+        const reads = parseList(m.read_by);
         return !reads.some((n) => n.toLowerCase() === auth.memberName.toLowerCase());
       });
       if (hasUnread) {
@@ -248,6 +299,10 @@ export function ChatModal({
           channel: activeChannel,
         });
       }
+    } else {
+      setMenuMsgId(null);
+      setForwardMsg(null);
+      setInfoMsg(null);
     }
   }, [open, visibleMessages, activeChannel, roomCode, auth.memberName]);
 
@@ -287,7 +342,9 @@ export function ChatModal({
     e.preventDefault();
     if (!text.trim() || sending) return;
     const body = text.trim();
+    const currentReply = replyTo;
     setText('');
+    setReplyTo(null);
     setPickerTab('none');
     setSending(true);
     try {
@@ -296,7 +353,7 @@ export function ChatModal({
         body,
         activeChannel === 'group' ? null : activeChannel,
         auth,
-        { msgType: 'text' }
+        { msgType: 'text', replyTo: currentReply }
       );
     } finally {
       setSending(false);
@@ -305,6 +362,8 @@ export function ChatModal({
 
   async function handleSendGif(url: string, title = 'GIF') {
     if (!url.trim() || sending) return;
+    const currentReply = replyTo;
+    setReplyTo(null);
     setPickerTab('none');
     setCustomGifUrl('');
     setSending(true);
@@ -314,7 +373,7 @@ export function ChatModal({
         title,
         activeChannel === 'group' ? null : activeChannel,
         auth,
-        { msgType: 'gif', mediaUrl: url.trim() }
+        { msgType: 'gif', mediaUrl: url.trim(), replyTo: currentReply }
       );
     } finally {
       setSending(false);
@@ -323,6 +382,8 @@ export function ChatModal({
 
   async function handleSendSticker(sticker: StickerItem) {
     if (sending) return;
+    const currentReply = replyTo;
+    setReplyTo(null);
     setPickerTab('none');
     setSending(true);
     try {
@@ -331,7 +392,7 @@ export function ChatModal({
         `${sticker.emoji} ${sticker.label}`,
         activeChannel === 'group' ? null : activeChannel,
         auth,
-        { msgType: 'sticker', mediaUrl: JSON.stringify(sticker) }
+        { msgType: 'sticker', mediaUrl: JSON.stringify(sticker), replyTo: currentReply }
       );
     } finally {
       setSending(false);
@@ -388,6 +449,17 @@ export function ChatModal({
     } finally {
       setSending(false);
     }
+  }
+
+  async function handleForwardToChannel(targetChannel: string) {
+    if (!forwardMsg) return;
+    const recipient = targetChannel === 'group' ? null : targetChannel;
+    await api.sendMessage(roomCode, forwardMsg.body || 'Forwarded message', recipient, auth, {
+      msgType: forwardMsg.msg_type || 'text',
+      mediaUrl: forwardMsg.media_url || undefined,
+    });
+    setForwardMsg(null);
+    onSelectChannel(targetChannel);
   }
 
   function formatRecTime(sec: number) {
@@ -554,32 +626,82 @@ export function ChatModal({
             </div>
           </div>
 
-          {/* Right: Messages + Full WhatsApp-style Emoji/GIF/Sticker Picker */}
-          <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, position: 'relative' }}>
-            <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 4 }}>
+          {/* Right: Messages + Context Menu + Picker */}
+          <div
+            style={{ display: 'flex', flexDirection: 'column', minHeight: 0, position: 'relative' }}
+            onClick={() => {
+              if (menuMsgId) setMenuMsgId(null);
+            }}
+          >
+            {/* Pinned Message Banner */}
+            {pinnedMessages.length > 0 && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  padding: '6px 10px',
+                  marginBottom: 8,
+                  borderRadius: 9,
+                  background: 'var(--accent-soft)',
+                  border: '1px solid var(--accent)',
+                  fontSize: '0.78rem',
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <Pin size={13} color="var(--accent)" />
+                  <strong>{pinnedMessages[pinnedMessages.length - 1].sender}:</strong>
+                  <span>{pinnedMessages[pinnedMessages.length - 1].body}</span>
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ padding: '2px 6px', fontSize: '0.7rem' }}
+                  onClick={() => api.togglePinMessage(roomCode, pinnedMessages[pinnedMessages.length - 1].id, auth)}
+                >
+                  Unpin
+                </button>
+              </div>
+            )}
+
+            <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10, paddingRight: 4 }}>
               {visibleMessages.length === 0 && (
                 <div style={{ margin: 'auto', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.86rem' }}>
                   {activeChannel === 'group'
-                    ? 'No group messages yet. Send a message, emoji, GIF, or sticker!'
+                    ? 'No group messages yet. Send a message, emoji, GIF, sticker, or voice note!'
                     : `Start a private conversation with ${activeChannel}. Only you two can see this.`}
                 </div>
               )}
               {visibleMessages.map((m) => {
                 const isMe = m.sender.toLowerCase() === auth.memberName.toLowerCase();
+                const reactionsMap = parseReactions(m.reactions);
+                const reactionEntries = Object.entries(reactionsMap).filter(([, arr]) => arr.length > 0);
+                const isStarred = parseList(m.starred_by).some((u) => u.toLowerCase() === auth.memberName.toLowerCase());
+
                 let parsedSticker: StickerItem | null = null;
                 if (m.msg_type === 'sticker' && m.media_url) {
                   try { parsedSticker = JSON.parse(m.media_url); } catch {}
                 }
 
+                const openContextMenu = (e: React.MouseEvent) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  setMenuMsgId((curr) => (curr === m.id ? null : m.id));
+                };
+
                 if (m.msg_type === 'sticker' && parsedSticker) {
                   return (
                     <div
                       key={m.id}
+                      onClick={openContextMenu}
+                      onContextMenu={openContextMenu}
                       style={{
                         alignSelf: isMe ? 'flex-end' : 'flex-start',
                         display: 'flex',
                         flexDirection: 'column',
                         alignItems: isMe ? 'flex-end' : 'flex-start',
+                        cursor: 'pointer',
                       }}
                     >
                       {!isMe && (
@@ -602,7 +724,17 @@ export function ChatModal({
                           {parsedSticker.label}
                         </div>
                       </div>
+                      {reactionEntries.length > 0 && (
+                        <div style={{ display: 'flex', gap: 4, marginTop: 3 }}>
+                          {reactionEntries.map(([em, users]) => (
+                            <span key={em} className="count-pill" style={{ fontSize: '0.72rem' }}>
+                              {em} {users.length > 1 ? users.length : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: 3, display: 'flex', alignItems: 'center', gap: 4 }}>
+                        {isStarred && <Star size={11} color="#fbbf24" fill="#fbbf24" />}
                         <span>{new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                         {isMe && <MessageTicks message={m} myName={auth.memberName} lightBg />}
                       </div>
@@ -613,81 +745,331 @@ export function ChatModal({
                 return (
                   <div
                     key={m.id}
+                    onClick={openContextMenu}
+                    onContextMenu={openContextMenu}
                     style={{
                       alignSelf: isMe ? 'flex-end' : 'flex-start',
                       maxWidth: '78%',
-                      background: isMe ? 'var(--accent)' : 'var(--bg-card)',
-                      color: isMe ? '#fff' : 'var(--text)',
-                      border: isMe ? 'none' : '1px solid var(--border)',
-                      borderRadius: 12,
-                      padding: m.msg_type === 'gif' || m.msg_type === 'image' || m.msg_type === 'video' ? '6px' : '8px 12px',
-                      fontSize: '0.88rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: isMe ? 'flex-end' : 'flex-start',
+                      cursor: 'pointer',
                     }}
                   >
-                    {!isMe && (
-                      <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--accent-text)', marginBottom: 3, padding: m.msg_type === 'gif' || m.msg_type === 'image' || m.msg_type === 'video' ? '0 4px' : 0 }}>
-                        {m.sender}
-                      </div>
-                    )}
-                    {(m.msg_type === 'gif' || m.msg_type === 'image') && m.media_url ? (
-                      <a href={m.media_url} target="_blank" rel="noreferrer" style={{ display: 'block' }}>
+                    <div
+                      style={{
+                        background: isMe ? 'var(--accent)' : 'var(--bg-card)',
+                        color: isMe ? '#fff' : 'var(--text)',
+                        border: isMe ? 'none' : '1px solid var(--border)',
+                        borderRadius: 12,
+                        padding: m.msg_type === 'gif' || m.msg_type === 'image' || m.msg_type === 'video' ? '6px' : '8px 12px',
+                        fontSize: '0.88rem',
+                      }}
+                    >
+                      {!isMe && (
+                        <div style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--accent-text)', marginBottom: 3, padding: m.msg_type === 'gif' || m.msg_type === 'image' || m.msg_type === 'video' ? '0 4px' : 0 }}>
+                          {m.sender}
+                        </div>
+                      )}
+
+                      {m.reply_to_sender && (
+                        <div
+                          style={{
+                            borderLeft: '3px solid rgba(255,255,255,0.65)',
+                            background: isMe ? 'rgba(0,0,0,0.18)' : 'var(--bg-hover)',
+                            borderRadius: 6,
+                            padding: '4px 8px',
+                            marginBottom: 6,
+                            fontSize: '0.75rem',
+                          }}
+                        >
+                          <div style={{ fontWeight: 700 }}>{m.reply_to_sender}</div>
+                          <div style={{ opacity: 0.85, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 220 }}>
+                            {m.reply_to_body}
+                          </div>
+                        </div>
+                      )}
+
+                      {(m.msg_type === 'gif' || m.msg_type === 'image') && m.media_url ? (
                         <img
                           src={m.media_url}
                           alt={m.body || 'Image'}
                           style={{ maxWidth: 250, maxHeight: 210, borderRadius: 8, display: 'block' }}
                         />
-                      </a>
-                    ) : m.msg_type === 'video' && m.media_url ? (
-                      <video
-                        src={m.media_url}
-                        controls
-                        playsInline
-                        style={{ maxWidth: 260, maxHeight: 200, borderRadius: 8, display: 'block' }}
-                      />
-                    ) : m.msg_type === 'audio' && m.media_url ? (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', opacity: 0.9 }}>
-                          <Mic size={14} />
-                          <span>{m.body || 'Voice message'}</span>
-                        </div>
-                        <audio
-                          controls
+                      ) : m.msg_type === 'video' && m.media_url ? (
+                        <video
                           src={m.media_url}
-                          preload="metadata"
-                          style={{ maxWidth: 250, height: 36 }}
+                          controls
+                          playsInline
+                          onClick={(e) => e.stopPropagation()}
+                          style={{ maxWidth: 260, maxHeight: 200, borderRadius: 8, display: 'block' }}
                         />
+                      ) : m.msg_type === 'audio' && m.media_url ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }} onClick={(e) => e.stopPropagation()}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', opacity: 0.9 }}>
+                            <Mic size={14} />
+                            <span>{m.body || 'Voice message'}</span>
+                          </div>
+                          <audio
+                            controls
+                            src={m.media_url}
+                            preload="metadata"
+                            style={{ maxWidth: 250, height: 36 }}
+                          />
+                        </div>
+                      ) : m.msg_type === 'file' && m.media_url ? (
+                        <a
+                          href={m.media_url}
+                          download={m.body || 'attachment'}
+                          onClick={(e) => e.stopPropagation()}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                            padding: '6px 8px',
+                            borderRadius: 8,
+                            background: isMe ? 'rgba(0,0,0,0.18)' : 'var(--bg-hover)',
+                            color: 'inherit',
+                            textDecoration: 'none',
+                          }}
+                        >
+                          <FileText size={22} />
+                          <span style={{ fontWeight: 500, wordBreak: 'break-all', flex: 1 }}>{m.body || 'Document'}</span>
+                          <Download size={15} />
+                        </a>
+                      ) : (
+                        <div style={{ wordBreak: 'break-word' }}>{renderBodyWithMentions(m.body, isMe)}</div>
+                      )}
+
+                      <div style={{ fontSize: '0.68rem', opacity: 0.85, marginTop: 3, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4, padding: m.msg_type === 'gif' || m.msg_type === 'image' || m.msg_type === 'video' ? '0 4px' : 0 }}>
+                        {Boolean(m.pinned) && <Pin size={10} />}
+                        {isStarred && <Star size={10} fill="currentColor" />}
+                        <span>{new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                        {isMe && <MessageTicks message={m} myName={auth.memberName} />}
                       </div>
-                    ) : m.msg_type === 'file' && m.media_url ? (
-                      <a
-                        href={m.media_url}
-                        download={m.body || 'attachment'}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          padding: '6px 8px',
-                          borderRadius: 8,
-                          background: isMe ? 'rgba(0,0,0,0.18)' : 'var(--bg-hover)',
-                          color: 'inherit',
-                          textDecoration: 'none',
-                        }}
-                      >
-                        <FileText size={22} />
-                        <span style={{ fontWeight: 500, wordBreak: 'break-all', flex: 1 }}>{m.body || 'Document'}</span>
-                        <Download size={15} />
-                      </a>
-                    ) : (
-                      <div style={{ wordBreak: 'break-word' }}>{renderBodyWithMentions(m.body, isMe)}</div>
-                    )}
-                    <div style={{ fontSize: '0.68rem', opacity: 0.85, marginTop: 3, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4, padding: m.msg_type === 'gif' || m.msg_type === 'image' || m.msg_type === 'video' ? '0 4px' : 0 }}>
-                      <span>{new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                      {isMe && <MessageTicks message={m} myName={auth.memberName} />}
                     </div>
+
+                    {reactionEntries.length > 0 && (
+                      <div style={{ display: 'flex', gap: 4, marginTop: 3 }}>
+                        {reactionEntries.map(([em, users]) => (
+                          <button
+                            key={em}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              api.reactToMessage(roomCode, m.id, em, auth);
+                            }}
+                            className="count-pill"
+                            title={users.join(', ')}
+                            style={{ border: '1px solid var(--border)', fontSize: '0.72rem' }}
+                          >
+                            {em} {users.length > 1 ? users.length : ''}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })}
               <div ref={bottomRef} />
             </div>
+
+            {/* WhatsApp-style Message Action Menu */}
+            {activeMenuMsg && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: 'absolute',
+                  right: 12,
+                  bottom: 64,
+                  zIndex: 30,
+                  width: 245,
+                  background: 'var(--bg-elevated)',
+                  border: '1px solid var(--border-strong)',
+                  borderRadius: 14,
+                  boxShadow: '0 16px 40px rgba(0,0,0,0.5)',
+                  padding: 8,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 6px 8px', borderBottom: '1px solid var(--border)' }}>
+                  {QUICK_REACTIONS.map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => {
+                        api.reactToMessage(roomCode, activeMenuMsg.id, em, auth);
+                        setMenuMsgId(null);
+                      }}
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        fontSize: '1.25rem',
+                        padding: 2,
+                      }}
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  className="nav-item"
+                  onClick={() => {
+                    setInfoMsg(activeMenuMsg);
+                    setMenuMsgId(null);
+                  }}
+                >
+                  <span className="nav-item-left"><Info size={14} /><span>Message info</span></span>
+                </button>
+                <button
+                  type="button"
+                  className="nav-item"
+                  onClick={() => {
+                    setReplyTo({
+                      id: activeMenuMsg.id,
+                      sender: activeMenuMsg.sender,
+                      body: activeMenuMsg.body || activeMenuMsg.msg_type || 'Media',
+                    });
+                    setMenuMsgId(null);
+                    setTimeout(() => inputRef.current?.focus(), 0);
+                  }}
+                >
+                  <span className="nav-item-left"><Reply size={14} /><span>Reply</span></span>
+                </button>
+                <button
+                  type="button"
+                  className="nav-item"
+                  onClick={() => {
+                    navigator.clipboard.writeText(activeMenuMsg.body || activeMenuMsg.media_url || '');
+                    setMenuMsgId(null);
+                  }}
+                >
+                  <span className="nav-item-left"><Copy size={14} /><span>Copy</span></span>
+                </button>
+                <button
+                  type="button"
+                  className="nav-item"
+                  onClick={() => {
+                    setForwardMsg(activeMenuMsg);
+                    setMenuMsgId(null);
+                  }}
+                >
+                  <span className="nav-item-left"><Forward size={14} /><span>Forward</span></span>
+                </button>
+                <button
+                  type="button"
+                  className="nav-item"
+                  onClick={() => {
+                    api.togglePinMessage(roomCode, activeMenuMsg.id, auth);
+                    setMenuMsgId(null);
+                  }}
+                >
+                  <span className="nav-item-left"><Pin size={14} /><span>{activeMenuMsg.pinned ? 'Unpin' : 'Pin'}</span></span>
+                </button>
+                <button
+                  type="button"
+                  className="nav-item"
+                  onClick={() => {
+                    api.toggleStarMessage(roomCode, activeMenuMsg.id, auth);
+                    setMenuMsgId(null);
+                  }}
+                >
+                  <span className="nav-item-left">
+                    <Star size={14} />
+                    <span>
+                      {parseList(activeMenuMsg.starred_by).some((u) => u.toLowerCase() === auth.memberName.toLowerCase())
+                        ? 'Unstar'
+                        : 'Star'}
+                    </span>
+                  </span>
+                </button>
+                {activeMenuMsg.media_url && activeMenuMsg.msg_type !== 'sticker' && (
+                  <a
+                    href={activeMenuMsg.media_url}
+                    download={activeMenuMsg.body || 'download'}
+                    className="nav-item"
+                    style={{ textDecoration: 'none' }}
+                    onClick={() => setMenuMsgId(null)}
+                  >
+                    <span className="nav-item-left"><Download size={14} /><span>Save as</span></span>
+                  </a>
+                )}
+                {(myRole === 'admin' || activeMenuMsg.sender.toLowerCase() === auth.memberName.toLowerCase()) && (
+                  <button
+                    type="button"
+                    className="nav-item"
+                    style={{ color: 'var(--danger)' }}
+                    onClick={() => {
+                      api.deleteMessage(roomCode, activeMenuMsg.id, auth);
+                      setMenuMsgId(null);
+                    }}
+                  >
+                    <span className="nav-item-left"><Trash2 size={14} /><span>Delete</span></span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Message Info Sub-panel */}
+            {infoMsg && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  marginTop: 8,
+                  padding: 12,
+                  borderRadius: 12,
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-strong)',
+                  fontSize: '0.82rem',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontWeight: 600 }}>
+                  <span>Message Info</span>
+                  <button type="button" className="btn btn-sm" style={{ padding: '2px 6px' }} onClick={() => setInfoMsg(null)}>
+                    <X size={13} />
+                  </button>
+                </div>
+                <div>Sent: {new Date(infoMsg.created_at).toLocaleString()}</div>
+                <div>Delivered to: {parseList(infoMsg.delivered_to).join(', ') || 'Pending'}</div>
+                <div>Read by: {parseList(infoMsg.read_by).join(', ') || 'Not yet'}</div>
+              </div>
+            )}
+
+            {/* Forward Picker Sub-panel */}
+            {forwardMsg && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  marginTop: 8,
+                  padding: 12,
+                  borderRadius: 12,
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-strong)',
+                  fontSize: '0.82rem',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontWeight: 600 }}>
+                  <span>Forward message to...</span>
+                  <button type="button" className="btn btn-sm" style={{ padding: '2px 6px' }} onClick={() => setForwardMsg(null)}>
+                    <X size={13} />
+                  </button>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={() => handleForwardToChannel('group')}>
+                    # Group Chat
+                  </button>
+                  {peerNames.map((name) => (
+                    <button key={name} type="button" className="btn btn-sm" onClick={() => handleForwardToChannel(name)}>
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {typingUser && (
               <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', padding: '4px 0' }}>
@@ -695,7 +1077,34 @@ export function ChatModal({
               </div>
             )}
 
-            {/* Unified WhatsApp-style Emoji / GIF / Sticker Tray */}
+            {/* Quoted Reply Preview Bar */}
+            {replyTo && (
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: '6px 10px',
+                  borderRadius: 10,
+                  background: 'var(--bg-card)',
+                  borderLeft: '3px solid var(--accent)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  fontSize: '0.78rem',
+                }}
+              >
+                <div style={{ overflow: 'hidden' }}>
+                  <div style={{ fontWeight: 700, color: 'var(--accent-text)' }}>Replying to {replyTo.sender}</div>
+                  <div style={{ color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 360 }}>
+                    {replyTo.body}
+                  </div>
+                </div>
+                <button type="button" className="btn btn-sm" style={{ padding: '2px 6px' }} onClick={() => setReplyTo(null)}>
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+
+            {/* Unified WhatsApp-style Emoji / GIF / Sticker / Attachment Tray */}
             {pickerTab !== 'none' && (
               <div
                 style={{

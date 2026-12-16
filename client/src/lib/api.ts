@@ -344,7 +344,11 @@ export const api = {
     body: string,
     recipient: string | null,
     auth: AuthContext,
-    options?: { msgType?: 'text' | 'gif' | 'sticker' | 'image' | 'video' | 'file'; mediaUrl?: string }
+    options?: {
+      msgType?: 'text' | 'gif' | 'sticker' | 'image' | 'video' | 'file' | 'audio';
+      mediaUrl?: string;
+      replyTo?: { id: string; sender: string; body: string } | null;
+    }
   ) {
     return request<ChatMessage>(
       `/api/rooms/${encodeURIComponent(code)}/messages`,
@@ -357,8 +361,51 @@ export const api = {
           recipient,
           msgType: options?.msgType || 'text',
           mediaUrl: options?.mediaUrl || null,
+          replyToId: options?.replyTo?.id || null,
+          replyToSender: options?.replyTo?.sender || null,
+          replyToBody: options?.replyTo?.body || null,
         }),
       },
+      auth
+    );
+  },
+
+  reactToMessage(code: string, msgId: string, emoji: string, auth: AuthContext) {
+    return request<ChatMessage>(
+      `/api/rooms/${encodeURIComponent(code)}/messages/${msgId}/react`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ emoji, member: auth.memberName }),
+      },
+      auth
+    );
+  },
+
+  togglePinMessage(code: string, msgId: string, auth: AuthContext) {
+    return request<ChatMessage>(
+      `/api/rooms/${encodeURIComponent(code)}/messages/${msgId}/pin`,
+      { method: 'POST' },
+      auth
+    );
+  },
+
+  toggleStarMessage(code: string, msgId: string, auth: AuthContext) {
+    return request<ChatMessage>(
+      `/api/rooms/${encodeURIComponent(code)}/messages/${msgId}/star`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ member: auth.memberName }),
+      },
+      auth
+    );
+  },
+
+  deleteMessage(code: string, msgId: string, auth: AuthContext) {
+    return request<{ deleted: string }>(
+      `/api/rooms/${encodeURIComponent(code)}/messages/${msgId}`,
+      { method: 'DELETE' },
       auth
     );
   },

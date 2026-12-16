@@ -1051,7 +1051,16 @@ app.get('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
 });
 
 app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
-  const { body, recipient, sender, msgType = 'text', mediaUrl = null } = req.body || {};
+  const {
+    body,
+    recipient,
+    sender,
+    msgType = 'text',
+    mediaUrl = null,
+    replyToId = null,
+    replyToSender = null,
+    replyToBody = null,
+  } = req.body || {};
   const validType = ['text', 'gif', 'sticker', 'image', 'video', 'file', 'audio'].includes(msgType) ? msgType : 'text';
   if (validType === 'text' && !body?.trim()) {
     return res.status(400).json({ error: 'Message cannot be empty.' });
@@ -1088,11 +1097,20 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     body: body ? String(body).trim() : '',
     delivered_to: JSON.stringify(deliveredList),
     read_by: '[]',
+    reactions: '{}',
+    reply_to_id: replyToId || null,
+    reply_to_sender: replyToSender || null,
+    reply_to_body: replyToBody ? String(replyToBody).slice(0, 120) : null,
+    pinned: 0,
+    starred_by: '[]',
     created_at: Date.now(),
   };
 
   await db.run(
-    'INSERT INTO messages (id, room_code, sender, recipient, msg_type, media_url, body, delivered_to, read_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    `INSERT INTO messages (
+      id, room_code, sender, recipient, msg_type, media_url, body,
+      delivered_to, read_by, reactions, reply_to_id, reply_to_sender, reply_to_body, pinned, starred_by, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     msg.id,
     msg.room_code,
     msg.sender,
@@ -1102,6 +1120,12 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     msg.body,
     msg.delivered_to,
     msg.read_by,
+    msg.reactions,
+    msg.reply_to_id,
+    msg.reply_to_sender,
+    msg.reply_to_body,
+    msg.pinned,
+    msg.starred_by,
     msg.created_at
   );
 
@@ -1113,6 +1137,77 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     io.to(req.room.code).emit('chat:message', msg);
   }
   res.status(201).json(msg);
+});
+
+function emitChatUpdate(roomCode, msg) {
+  if (msg.recipient) {
+    io.to(`user:${roomCode}:${msg.sender.toLowerCase()}`)
+      .to(`user:${roomCode}:${msg.recipient.toLowerCase()}`)
+      .emit('chat:message_updated', msg);
+  } else {
+    io.to(roomCode).emit('chat:message_updated', msg);
+  }
+}
+
+app.post('/api/rooms/:code/messages/:msgId/react', verifyRoomAccess, async (req, res) => {
+  const { emoji, member } = req.body || {};
+  const msg = await db.get('SELECT * FROM messages WHERE id = ? AND room_code = ?', req.params.msgId, req.room.code);
+  if (!msg) return res.status(404).json({ error: 'Message not found' });
+  const actor = (member || req.memberName || 'Member').trim();
+  let reactions = {};
+  try { reactions = JSON.parse(msg.reactions || '{}'); } catch {}
+  const list = Array.isArray(reactions[emoji]) ? reactions[emoji] : [];
+  if (list.includes(actor)) {
+    reactions[emoji] = list.filter((m) => m !== actor);
+    if (reactions[emoji].length === 0) delete reactions[emoji];
+  } else {
+    reactions[emoji] = [...list, actor];
+  }
+  const json = JSON.stringify(reactions);
+  await db.run('UPDATE messages SET reactions = ? WHERE id = ?', json, msg.id);
+  const updated = { ...msg, reactions: json };
+  emitChatUpdate(req.room.code, updated);
+  res.json(updated);
+});
+
+app.post('/api/rooms/:code/messages/:msgId/pin', verifyRoomAccess, async (req, res) => {
+  const msg = await db.get('SELECT * FROM messages WHERE id = ? AND room_code = ?', req.params.msgId, req.room.code);
+  if (!msg) return res.status(404).json({ error: 'Message not found' });
+  const nextPinned = msg.pinned ? 0 : 1;
+  await db.run('UPDATE messages SET pinned = ? WHERE id = ?', nextPinned, msg.id);
+  const updated = { ...msg, pinned: nextPinned };
+  emitChatUpdate(req.room.code, updated);
+  res.json(updated);
+});
+
+app.post('/api/rooms/:code/messages/:msgId/star', verifyRoomAccess, async (req, res) => {
+  const msg = await db.get('SELECT * FROM messages WHERE id = ? AND room_code = ?', req.params.msgId, req.room.code);
+  if (!msg) return res.status(404).json({ error: 'Message not found' });
+  const actor = (req.body?.member || req.memberName || 'Member').trim();
+  const list = parseListField(msg.starred_by);
+  const next = list.includes(actor) ? list.filter((m) => m !== actor) : [...list, actor];
+  const json = JSON.stringify(next);
+  await db.run('UPDATE messages SET starred_by = ? WHERE id = ?', json, msg.id);
+  const updated = { ...msg, starred_by: json };
+  emitChatUpdate(req.room.code, updated);
+  res.json(updated);
+});
+
+app.delete('/api/rooms/:code/messages/:msgId', verifyRoomAccess, async (req, res) => {
+  const msg = await db.get('SELECT * FROM messages WHERE id = ? AND room_code = ?', req.params.msgId, req.room.code);
+  if (!msg) return res.status(404).json({ error: 'Message not found' });
+  if (req.memberRole !== 'admin' && msg.sender.toLowerCase() !== req.memberName.toLowerCase()) {
+    return res.status(403).json({ error: 'Only the sender or an Admin can delete this message.' });
+  }
+  await db.run('DELETE FROM messages WHERE id = ?', msg.id);
+  if (msg.recipient) {
+    io.to(`user:${req.room.code}:${msg.sender.toLowerCase()}`)
+      .to(`user:${req.room.code}:${msg.recipient.toLowerCase()}`)
+      .emit('chat:message_deleted', { id: msg.id });
+  } else {
+    io.to(req.room.code).emit('chat:message_deleted', { id: msg.id });
+  }
+  res.json({ deleted: msg.id });
 });
 
 app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single('file'), async (req, res) => {
@@ -1152,11 +1247,20 @@ app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single
     body: req.body.caption?.trim() || req.file.originalname,
     delivered_to: JSON.stringify(deliveredList),
     read_by: '[]',
+    reactions: '{}',
+    reply_to_id: replyToId || null,
+    reply_to_sender: replyToSender || null,
+    reply_to_body: replyToBody ? String(replyToBody).slice(0, 120) : null,
+    pinned: 0,
+    starred_by: '[]',
     created_at: Date.now(),
   };
 
   await db.run(
-    'INSERT INTO messages (id, room_code, sender, recipient, msg_type, media_url, body, delivered_to, read_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    `INSERT INTO messages (
+      id, room_code, sender, recipient, msg_type, media_url, body,
+      delivered_to, read_by, reactions, reply_to_id, reply_to_sender, reply_to_body, pinned, starred_by, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     msg.id,
     msg.room_code,
     msg.sender,
@@ -1166,6 +1270,12 @@ app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single
     msg.body,
     msg.delivered_to,
     msg.read_by,
+    msg.reactions,
+    msg.reply_to_id,
+    msg.reply_to_sender,
+    msg.reply_to_body,
+    msg.pinned,
+    msg.starred_by,
     msg.created_at
   );
 
@@ -1177,6 +1287,77 @@ app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single
     io.to(req.room.code).emit('chat:message', msg);
   }
   res.status(201).json(msg);
+});
+
+function emitChatUpdate(roomCode, msg) {
+  if (msg.recipient) {
+    io.to(`user:${roomCode}:${msg.sender.toLowerCase()}`)
+      .to(`user:${roomCode}:${msg.recipient.toLowerCase()}`)
+      .emit('chat:message_updated', msg);
+  } else {
+    io.to(roomCode).emit('chat:message_updated', msg);
+  }
+}
+
+app.post('/api/rooms/:code/messages/:msgId/react', verifyRoomAccess, async (req, res) => {
+  const { emoji, member } = req.body || {};
+  const msg = await db.get('SELECT * FROM messages WHERE id = ? AND room_code = ?', req.params.msgId, req.room.code);
+  if (!msg) return res.status(404).json({ error: 'Message not found' });
+  const actor = (member || req.memberName || 'Member').trim();
+  let reactions = {};
+  try { reactions = JSON.parse(msg.reactions || '{}'); } catch {}
+  const list = Array.isArray(reactions[emoji]) ? reactions[emoji] : [];
+  if (list.includes(actor)) {
+    reactions[emoji] = list.filter((m) => m !== actor);
+    if (reactions[emoji].length === 0) delete reactions[emoji];
+  } else {
+    reactions[emoji] = [...list, actor];
+  }
+  const json = JSON.stringify(reactions);
+  await db.run('UPDATE messages SET reactions = ? WHERE id = ?', json, msg.id);
+  const updated = { ...msg, reactions: json };
+  emitChatUpdate(req.room.code, updated);
+  res.json(updated);
+});
+
+app.post('/api/rooms/:code/messages/:msgId/pin', verifyRoomAccess, async (req, res) => {
+  const msg = await db.get('SELECT * FROM messages WHERE id = ? AND room_code = ?', req.params.msgId, req.room.code);
+  if (!msg) return res.status(404).json({ error: 'Message not found' });
+  const nextPinned = msg.pinned ? 0 : 1;
+  await db.run('UPDATE messages SET pinned = ? WHERE id = ?', nextPinned, msg.id);
+  const updated = { ...msg, pinned: nextPinned };
+  emitChatUpdate(req.room.code, updated);
+  res.json(updated);
+});
+
+app.post('/api/rooms/:code/messages/:msgId/star', verifyRoomAccess, async (req, res) => {
+  const msg = await db.get('SELECT * FROM messages WHERE id = ? AND room_code = ?', req.params.msgId, req.room.code);
+  if (!msg) return res.status(404).json({ error: 'Message not found' });
+  const actor = (req.body?.member || req.memberName || 'Member').trim();
+  const list = parseListField(msg.starred_by);
+  const next = list.includes(actor) ? list.filter((m) => m !== actor) : [...list, actor];
+  const json = JSON.stringify(next);
+  await db.run('UPDATE messages SET starred_by = ? WHERE id = ?', json, msg.id);
+  const updated = { ...msg, starred_by: json };
+  emitChatUpdate(req.room.code, updated);
+  res.json(updated);
+});
+
+app.delete('/api/rooms/:code/messages/:msgId', verifyRoomAccess, async (req, res) => {
+  const msg = await db.get('SELECT * FROM messages WHERE id = ? AND room_code = ?', req.params.msgId, req.room.code);
+  if (!msg) return res.status(404).json({ error: 'Message not found' });
+  if (req.memberRole !== 'admin' && msg.sender.toLowerCase() !== req.memberName.toLowerCase()) {
+    return res.status(403).json({ error: 'Only the sender or an Admin can delete this message.' });
+  }
+  await db.run('DELETE FROM messages WHERE id = ?', msg.id);
+  if (msg.recipient) {
+    io.to(`user:${req.room.code}:${msg.sender.toLowerCase()}`)
+      .to(`user:${req.room.code}:${msg.recipient.toLowerCase()}`)
+      .emit('chat:message_deleted', { id: msg.id });
+  } else {
+    io.to(req.room.code).emit('chat:message_deleted', { id: msg.id });
+  }
+  res.json({ deleted: msg.id });
 });
 
 const CURATED_GIFS = [
