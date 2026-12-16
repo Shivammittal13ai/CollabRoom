@@ -111,7 +111,6 @@ export function App() {
       theme={theme}
       onChangeTheme={setTheme}
       onEnterRoom={handleEnterRoom}
-      onRemoveRecentRoom={handleRoomDeleted}
     />
   );
 }
