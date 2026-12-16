@@ -1096,6 +1096,7 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     replyToId = null,
     replyToSender = null,
     replyToBody = null,
+    refItem = null,
   } = req.body || {};
   const validType = ['text', 'gif', 'sticker', 'image', 'video', 'file', 'audio', 'call'].includes(msgType) ? msgType : 'text';
   if (validType === 'text' && !body?.trim()) {
@@ -1140,14 +1141,15 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     reply_to_body: replyToBody ? String(replyToBody).slice(0, 120) : null,
     pinned: 0,
     starred_by: '[]',
+    ref_item: refItem ? JSON.stringify(refItem) : null,
     created_at: Date.now(),
   };
 
   await db.run(
     `INSERT INTO messages (
       id, room_code, sender, recipient, msg_type, media_url, body,
-      delivered_to, read_by, read_timestamps, reactions, reply_to_id, reply_to_sender, reply_to_body, pinned, starred_by, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      delivered_to, read_by, read_timestamps, reactions, reply_to_id, reply_to_sender, reply_to_body, pinned, starred_by, ref_item, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     msg.id,
     msg.room_code,
     msg.sender,
@@ -1164,6 +1166,7 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     msg.reply_to_body,
     msg.pinned,
     msg.starred_by,
+    msg.ref_item,
     msg.created_at
   );
 
@@ -1252,6 +1255,7 @@ app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single
   if (!req.file) return res.status(400).json({ error: 'Attachment file is required.' });
   const cleanSender = (req.body.sender || req.memberName || 'Member').trim();
   const cleanRecipient = req.body.recipient?.trim() ? req.body.recipient.trim() : null;
+  const refItem = req.body.refItem || null;
   const isAudio = req.body.msgType === 'audio' || (req.file.mimetype || '').startsWith('audio/');
   const kind = isAudio ? 'audio' : classifyMime(req.file.mimetype, req.file.originalname);
   const relPath = `${req.room.code}/${req.file.filename}`;
@@ -1292,14 +1296,15 @@ app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single
     reply_to_body: null,
     pinned: 0,
     starred_by: '[]',
+    ref_item: refItem ? JSON.stringify(refItem) : null,
     created_at: Date.now(),
   };
 
   await db.run(
     `INSERT INTO messages (
       id, room_code, sender, recipient, msg_type, media_url, body,
-      delivered_to, read_by, read_timestamps, reactions, reply_to_id, reply_to_sender, reply_to_body, pinned, starred_by, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      delivered_to, read_by, read_timestamps, reactions, reply_to_id, reply_to_sender, reply_to_body, pinned, starred_by, ref_item, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     msg.id,
     msg.room_code,
     msg.sender,
@@ -1316,6 +1321,7 @@ app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single
     msg.reply_to_body,
     msg.pinned,
     msg.starred_by,
+    msg.ref_item,
     msg.created_at
   );
 

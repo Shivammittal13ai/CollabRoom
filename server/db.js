@@ -131,6 +131,7 @@ const SCHEMA_SQL = `
     reply_to_body TEXT,
     pinned INTEGER NOT NULL DEFAULT 0,
     starred_by TEXT NOT NULL DEFAULT '[]',
+    ref_item TEXT,
     created_at BIGINT NOT NULL
   );
 
@@ -164,6 +165,7 @@ export async function initDb() {
     await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS reply_to_body TEXT`);
     await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS pinned INTEGER NOT NULL DEFAULT 0`);
     await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS starred_by TEXT NOT NULL DEFAULT '[]'`);
+    await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS ref_item TEXT`);
     console.log('Connected to PostgreSQL database');
   } else {
     const dataDir = path.join(__dirname, 'data');
@@ -198,6 +200,7 @@ export async function initDb() {
     safeAlter(`ALTER TABLE messages ADD COLUMN reply_to_body TEXT`);
     safeAlter(`ALTER TABLE messages ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0`);
     safeAlter(`ALTER TABLE messages ADD COLUMN starred_by TEXT NOT NULL DEFAULT '[]'`);
+    safeAlter(`ALTER TABLE messages ADD COLUMN ref_item TEXT`);
     console.log('Connected to local SQLite database');
   }
 }

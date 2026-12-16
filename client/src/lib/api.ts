@@ -376,6 +376,7 @@ export const api = {
       msgType?: 'text' | 'gif' | 'sticker' | 'image' | 'video' | 'file' | 'audio' | 'call';
       mediaUrl?: string;
       replyTo?: { id: string; sender: string; body: string } | null;
+      refItem?: { id: string; title: string; kind: 'image' | 'video' | 'file'; url: string; thumbUrl?: string | null } | null;
     }
   ) {
     return request<ChatMessage>(
@@ -392,6 +393,7 @@ export const api = {
           replyToId: options?.replyTo?.id || null,
           replyToSender: options?.replyTo?.sender || null,
           replyToBody: options?.replyTo?.body || null,
+          refItem: options?.refItem || null,
         }),
       },
       auth

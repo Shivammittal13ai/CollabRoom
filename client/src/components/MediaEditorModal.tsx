@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Camera, Download, FileText, History, MessageSquare, RotateCcw, Save, Send, X } from 'lucide-react';
+import { ArrowLeft, Camera, Download, FileText, History, MessageSquare, RotateCcw, Save, Send, X } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
 import type { Comment, Folder, ItemVersion, MemberRole, RoomItem } from '../types';
 import { Modal } from './Modal';
@@ -14,6 +14,8 @@ interface MediaEditorModalProps {
   auth: AuthContext;
   onClose: () => void;
   incomingComment: Comment | null;
+  returnToChatLabel?: string | null;
+  onBackToChat?: () => void;
 }
 
 const QUICK_EMOJIS = ['❤️', '🔥', '😂', '👏', '👀'];
@@ -26,6 +28,8 @@ export function MediaEditorModal({
   auth,
   onClose,
   incomingComment,
+  returnToChatLabel,
+  onBackToChat,
 }: MediaEditorModalProps) {
   const [title, setTitle] = useState('');
   const [caption, setCaption] = useState('');
@@ -190,7 +194,12 @@ export function MediaEditorModal({
               {readOnly ? ' · Read-only (Viewer)' : ''}
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {onBackToChat && (
+              <button type="button" className="btn btn-sm btn-primary" onClick={onBackToChat}>
+                <ArrowLeft size={14} /> {returnToChatLabel || 'Back to Chat'}
+              </button>
+            )}
             <a href={cacheBustUrl} download={item.original_name} className="btn btn-sm" style={{ textDecoration: 'none' }}>
               <Download size={14} /> Download
             </a>

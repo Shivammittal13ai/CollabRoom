@@ -119,6 +119,14 @@ export interface ActivityEntry {
   created_at: number;
 }
 
+export interface ChatRefItem {
+  id: string;
+  title: string;
+  kind: 'image' | 'video' | 'file';
+  url: string;
+  thumbUrl?: string | null;
+}
+
 export interface ChatMessage {
   id: string;
   room_code: string;
@@ -136,6 +144,7 @@ export interface ChatMessage {
   reply_to_body?: string | null;
   pinned?: number | boolean;
   starred_by?: string | string[];
+  ref_item?: string | ChatRefItem | null;
   created_at: number;
 }
 

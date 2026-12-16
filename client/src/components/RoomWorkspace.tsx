@@ -9,10 +9,12 @@ import {
   Copy,
   CopyCheck,
   Download,
+  Edit3,
   FileText,
   Film,
   Folder as FolderIcon,
   FolderPlus,
+  Hash,
   Image as ImageIcon,
   Layers,
   LogOut,
@@ -48,6 +50,7 @@ import { AdminModal } from './AdminModal';
 import { ChatModal } from './ChatModal';
 import { MediaCard } from './MediaCard';
 import { MediaEditorModal } from './MediaEditorModal';
+import { MiniChatWidget } from './MiniChatWidget';
 import { Modal } from './Modal';
 import { SlideshowModal } from './SlideshowModal';
 import { ThemeSwitcher } from './ThemeSwitcher';
@@ -120,6 +123,13 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
   const [showActivity, setShowActivity] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [chatChannel, setChatChannel] = useState<string>('group');
+  const [mediaMenu, setMediaMenu] = useState<{ item: RoomItem; x: number; y: number } | null>(null);
+  const [miniChat, setMiniChat] = useState<{ open: boolean; channel: string; refItem: RoomItem | null }>({
+    open: false,
+    channel: 'group',
+    refItem: null,
+  });
+  const [returnToChat, setReturnToChat] = useState<{ source: 'mini' | 'full'; channel: string } | null>(null);
   const [outgoingCall, setOutgoingCall] = useState<ActiveCallRequest | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [unreadByChannel, setUnreadByChannel] = useState<Record<string, number>>({});
@@ -146,6 +156,65 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
     setToast(msg);
     setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 3500);
   }, []);
+
+  useEffect(() => {
+    if (!mediaMenu) return;
+    const closeMenu = () => setMediaMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMediaMenu(null);
+    };
+    window.addEventListener('click', closeMenu);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', closeMenu);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [mediaMenu]);
+
+  const chatPeers = useMemo(() => {
+    const map = new Map<string, { name: string; online: boolean; avatar?: string | null }>();
+    const me = session.memberName.toLowerCase();
+    for (const m of roomMembers) {
+      const k = m.member_name.toLowerCase();
+      if (k !== me && !map.has(k)) {
+        map.set(k, { name: m.member_name, online: false, avatar: m.avatar_url });
+      }
+    }
+    for (const om of onlineMembers) {
+      const k = om.name.toLowerCase();
+      if (k === me) continue;
+      const prev = map.get(k);
+      map.set(k, { name: prev?.name || om.name, online: true, avatar: prev?.avatar });
+    }
+    return Array.from(map.values()).sort((a, b) => Number(b.online) - Number(a.online));
+  }, [roomMembers, onlineMembers, session.memberName]);
+
+  function openMediaFromChat(itemId: string, source: 'mini' | 'full', channel: string) {
+    const found = items.find((i) => i.id === itemId);
+    if (!found) {
+      showToast('That media item is no longer in the room.');
+      return;
+    }
+    setReturnToChat({ source, channel });
+    if (source === 'full') setShowChat(false);
+    else setMiniChat((prev) => ({ ...prev, open: false }));
+    setActiveItemId(itemId);
+  }
+
+  function handleBackToChat() {
+    if (!returnToChat) {
+      setActiveItemId(null);
+      return;
+    }
+    const target = returnToChat;
+    setReturnToChat(null);
+    setActiveItemId(null);
+    if (target.source === 'full') {
+      openChatChannel(target.channel);
+    } else {
+      setMiniChat((prev) => ({ ...prev, open: true, channel: target.channel }));
+    }
+  }
 
   // PWA install prompt listener
   useEffect(() => {
@@ -1058,7 +1127,14 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
                   memberName={session.memberName}
                   selected={selectedIds.has(item.id)}
                   onToggleSelect={toggleSelectItem}
-                  onOpen={(it) => setActiveItemId(it.id)}
+                  onOpen={(it) => {
+                    setReturnToChat(null);
+                    setActiveItemId(it.id);
+                  }}
+                  onMediaMenu={(it, e) => {
+                    e.stopPropagation();
+                    setMediaMenu({ item: it, x: e.clientX, y: e.clientY });
+                  }}
                   onDelete={handleDeleteItem}
                   onApprove={(it) => api.approveItem(session.code, it.id, auth)}
                   onReject={(it) => api.rejectItem(session.code, it.id, auth)}
@@ -1094,9 +1170,124 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
         roomCode={session.code}
         myRole={myRole}
         auth={auth}
-        onClose={() => setActiveItemId(null)}
+        onClose={() => {
+          if (returnToChat) {
+            handleBackToChat();
+          } else {
+            setActiveItemId(null);
+          }
+        }}
         incomingComment={incomingComment}
+        returnToChatLabel={
+          returnToChat
+            ? `Back to ${returnToChat.channel === 'group' ? 'Group Chat' : returnToChat.channel}`
+            : null
+        }
+        onBackToChat={returnToChat ? handleBackToChat : undefined}
       />
+
+      {/* Left-Click Media Reference Menu */}
+      {mediaMenu && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            position: 'fixed',
+            left: Math.min(mediaMenu.x, window.innerWidth - 240),
+            top: Math.min(mediaMenu.y, window.innerHeight - 280),
+            zIndex: 980,
+            width: 226,
+            background: 'var(--bg-elevated)',
+            border: '1px solid var(--border-strong)',
+            borderRadius: 12,
+            boxShadow: '0 16px 42px rgba(0, 0, 0, 0.55)',
+            padding: 6,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 2,
+          }}
+        >
+          <div
+            style={{
+              padding: '4px 8px 6px',
+              fontSize: '0.73rem',
+              color: 'var(--text-muted)',
+              borderBottom: '1px solid var(--border)',
+              marginBottom: 4,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {mediaMenu.item.title}
+          </div>
+          <button
+            type="button"
+            className="nav-item"
+            onClick={() => {
+              const target = mediaMenu.item;
+              setMediaMenu(null);
+              setReturnToChat(null);
+              setActiveItemId(target.id);
+            }}
+          >
+            <span className="nav-item-left">
+              <Edit3 size={14} />
+              <span>Open / Edit Media</span>
+            </span>
+          </button>
+
+          <div className="sidebar-section-title" style={{ padding: '6px 8px 2px', fontSize: '0.68rem' }}>
+            Discuss in Mini Chat
+          </div>
+          <button
+            type="button"
+            className="nav-item"
+            onClick={() => {
+              const target = mediaMenu.item;
+              setMediaMenu(null);
+              setShowChat(false);
+              setMiniChat({ open: true, channel: 'group', refItem: target });
+            }}
+          >
+            <span className="nav-item-left">
+              <Hash size={14} color="var(--accent-text)" />
+              <span>Group Chat</span>
+            </span>
+          </button>
+
+          {chatPeers.map((peer) => (
+            <button
+              key={peer.name}
+              type="button"
+              className="nav-item"
+              onClick={() => {
+                const target = mediaMenu.item;
+                setMediaMenu(null);
+                setShowChat(false);
+                setMiniChat({ open: true, channel: peer.name, refItem: target });
+              }}
+            >
+              <span className="nav-item-left">
+                <span
+                  className="online-dot"
+                  style={{
+                    background: peer.online ? 'var(--success)' : 'var(--text-muted)',
+                    opacity: peer.online ? 1 : 0.4,
+                  }}
+                />
+                {peer.avatar && (
+                  <img
+                    src={peer.avatar}
+                    alt={peer.name}
+                    style={{ width: 18, height: 18, borderRadius: '50%', objectFit: 'cover' }}
+                  />
+                )}
+                <span>{peer.name}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {room && myRole === 'admin' && (
         <AdminModal
@@ -1269,6 +1460,26 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
           setShowChat(false);
           setOutgoingCall(req);
         }}
+        onOpenMediaRef={(itemId) => openMediaFromChat(itemId, 'full', chatChannel)}
+      />
+
+      <MiniChatWidget
+        open={miniChat.open}
+        onClose={() => setMiniChat((prev) => ({ ...prev, open: false, refItem: null }))}
+        onExpandToFull={() => {
+          const ch = miniChat.channel;
+          setMiniChat((prev) => ({ ...prev, open: false }));
+          openChatChannel(ch);
+        }}
+        roomCode={session.code}
+        auth={auth}
+        activeChannel={miniChat.channel}
+        messages={messages}
+        members={roomMembers}
+        onlineMembers={onlineMembers}
+        pendingRefItem={miniChat.refItem}
+        onClearRefItem={() => setMiniChat((prev) => ({ ...prev, refItem: null }))}
+        onOpenMediaRef={(itemId) => openMediaFromChat(itemId, 'mini', miniChat.channel)}
       />
 
       <VoiceCallOverlay

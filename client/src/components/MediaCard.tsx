@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type MouseEvent } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -22,6 +22,7 @@ interface MediaCardProps {
   selected?: boolean;
   onToggleSelect?: (item: RoomItem) => void;
   onOpen: (item: RoomItem) => void;
+  onMediaMenu?: (item: RoomItem, e: MouseEvent) => void;
   onDelete: (item: RoomItem) => void;
   onApprove: (item: RoomItem) => void;
   onReject: (item: RoomItem) => void;
@@ -40,6 +41,7 @@ export function MediaCard({
   selected = false,
   onToggleSelect,
   onOpen,
+  onMediaMenu,
   onDelete,
   onApprove,
   onReject,
@@ -57,7 +59,7 @@ export function MediaCard({
       className="media-card"
       style={selected ? { borderColor: 'var(--accent)', boxShadow: '0 0 0 2px rgba(99, 102, 241, 0.35)' } : undefined}
     >
-      <div className="media-thumb" onClick={() => onOpen(item)}>
+      <div className="media-thumb" onClick={(e) => (onMediaMenu ? onMediaMenu(item, e) : onOpen(item))}>
         {item.kind === 'image' && <img src={cacheBustUrl} alt={item.title} loading="lazy" />}
         {item.kind === 'video' &&
           (item.thumbUrl && !thumbBroken ? (
