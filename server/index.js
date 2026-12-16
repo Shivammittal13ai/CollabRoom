@@ -1601,32 +1601,36 @@ io.on('connection', (socket) => {
   });
 
   // WebRTC Voice Call Signaling (1-on-1 DM & Group Voice Calls)
-  socket.on('call:invite', ({ roomCode, target, caller, mode }) => {
+  socket.on('call:invite', ({ roomCode, target, caller, mode, callType = 'audio' }) => {
     const code = (roomCode || '').toUpperCase().trim();
     if (!code || !caller) return;
     socket.data.inCall = true;
     socket.data.callMode = mode;
+    socket.data.callType = callType === 'video' ? 'video' : 'audio';
     socket.data.callTarget = target || null;
     if (mode === 'group') {
-      socket.to(code).emit('call:incoming', { caller, mode: 'group', target: null });
+      socket.to(code).emit('call:incoming', { caller, mode: 'group', target: null, callType: socket.data.callType });
     } else if (target) {
       io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:incoming', {
         caller,
         mode: 'dm',
         target,
+        callType: socket.data.callType,
       });
     }
   });
 
-  socket.on('call:accept', ({ roomCode, target, acceptor, mode }) => {
+  socket.on('call:accept', ({ roomCode, target, acceptor, mode, callType = 'audio' }) => {
     const code = (roomCode || '').toUpperCase().trim();
     if (!code || !target || !acceptor) return;
     socket.data.inCall = true;
     socket.data.callMode = mode;
+    socket.data.callType = callType === 'video' ? 'video' : 'audio';
     socket.data.callTarget = target;
     io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:accepted', {
       acceptor,
       mode,
+      callType: socket.data.callType,
     });
   });
 

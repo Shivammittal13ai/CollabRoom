@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, Phone, PhoneIncoming, PhoneOff, Volume2 } from 'lucide-react';
+import { Mic, MicOff, Phone, PhoneIncoming, PhoneOff, Video, VideoOff, Volume2 } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
 
 export interface ActiveCallRequest {
   mode: 'dm' | 'group';
   peerName: string; // target member for DM, or 'Group Voice Call'
+  callType?: 'audio' | 'video';
 }
 
 interface VoiceCallOverlayProps {
@@ -48,26 +49,35 @@ export function VoiceCallOverlay({
   outgoingCall,
   onClearCall,
 }: VoiceCallOverlayProps) {
-  const [incoming, setIncoming] = useState<{ caller: string; mode: 'dm' | 'group' } | null>(null);
+  const [incoming, setIncoming] = useState<{ caller: string; mode: 'dm' | 'group'; callType: 'audio' | 'video' } | null>(null);
   const [inCall, setInCall] = useState(false);
   const [callLabel, setCallLabel] = useState('');
+  const [callType, setCallType] = useState<'audio' | 'video'>('audio');
   const [connectedPeers, setConnectedPeers] = useState<string[]>([]);
+  const [remoteStreams, setRemoteStreams] = useState<Array<{ peerName: string; stream: MediaStream }>>([]);
   const [muted, setMuted] = useState(false);
+  const [camOff, setCamOff] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [statusText, setStatusText] = useState('');
 
   const localStreamRef = useRef<MediaStream | null>(null);
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const remoteAudiosRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const ringTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const callMetaRef = useRef<{ mode: 'dm' | 'group'; label: string; accepted: boolean; seconds: number }>({
+  const callMetaRef = useRef<{ mode: 'dm' | 'group'; label: string; callType: 'audio' | 'video'; accepted: boolean; seconds: number }>({
     mode: 'dm',
     label: '',
+    callType: 'audio',
     accepted: false,
     seconds: 0,
   });
   const callLoggedRef = useRef(false);
+
+  const callPrefix = (type: 'audio' | 'video') => (type === 'video' ? 'Video call' : 'Voice call');
+  const missedLabel = (type: 'audio' | 'video') => (type === 'video' ? 'Missed video call' : 'Missed voice call');
+  const declinedLabel = (type: 'audio' | 'video') => (type === 'video' ? 'Video call declined' : 'Voice call declined');
 
   function logCallToChat(summary: string, mode: 'dm' | 'group', label: string) {
     if (callLoggedRef.current) return;
@@ -85,12 +95,24 @@ export function VoiceCallOverlay({
       });
   }
 
-  async function ensureLocalMic() {
+  async function ensureLocalMic(type: 'audio' | 'video' = callMetaRef.current.callType) {
     if (localStreamRef.current) return localStreamRef.current;
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: type === 'video' ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } : false,
+    });
     localStreamRef.current = stream;
+    if (localVideoRef.current && type === 'video') {
+      localVideoRef.current.srcObject = stream;
+    }
     return stream;
   }
+
+  useEffect(() => {
+    if (inCall && callType === 'video' && localVideoRef.current && localStreamRef.current) {
+      localVideoRef.current.srcObject = localStreamRef.current;
+    }
+  }, [inCall, callType]);
 
   function cleanupAll() {
     if (timerRef.current) clearInterval(timerRef.current);
@@ -115,10 +137,13 @@ export function VoiceCallOverlay({
     setInCall(false);
     setIncoming(null);
     setConnectedPeers([]);
+    setRemoteStreams([]);
     setSeconds(0);
     setMuted(false);
+    setCamOff(false);
+    setCallType('audio');
     setStatusText('');
-    callMetaRef.current = { mode: 'dm', label: '', accepted: false, seconds: 0 };
+    callMetaRef.current = { mode: 'dm', label: '', callType: 'audio', accepted: false, seconds: 0 };
     onClearCall();
   }
 
@@ -148,15 +173,25 @@ export function VoiceCallOverlay({
     pc.ontrack = (e) => {
       const remoteStream = e.streams[0];
       if (!remoteStream) return;
-      let audio = remoteAudiosRef.current.get(key);
-      if (!audio) {
-        audio = document.createElement('audio');
-        audio.autoplay = true;
-        document.body.appendChild(audio);
-        remoteAudiosRef.current.set(key, audio);
+      if (callMetaRef.current.callType === 'video') {
+        setRemoteStreams((prev) => {
+          const exists = prev.some((p) => p.peerName.toLowerCase() === key);
+          if (exists) {
+            return prev.map((p) => (p.peerName.toLowerCase() === key ? { peerName, stream: remoteStream } : p));
+          }
+          return [...prev, { peerName, stream: remoteStream }];
+        });
+      } else {
+        let audio = remoteAudiosRef.current.get(key);
+        if (!audio) {
+          audio = document.createElement('audio');
+          audio.autoplay = true;
+          document.body.appendChild(audio);
+          remoteAudiosRef.current.set(key, audio);
+        }
+        audio.srcObject = remoteStream;
+        audio.play().catch(() => {});
       }
-      audio.srcObject = remoteStream;
-      audio.play().catch(() => {});
       setConnectedPeers((prev) => (prev.includes(peerName) ? prev : [...prev, peerName]));
       setStatusText('Connected');
     };
@@ -170,13 +205,20 @@ export function VoiceCallOverlay({
     let cancelled = false;
 
     (async () => {
+      const reqType: 'audio' | 'video' = outgoingCall.callType === 'video' ? 'video' : 'audio';
       try {
-        await ensureLocalMic();
+        await ensureLocalMic(reqType);
         if (cancelled) return;
         setInCall(true);
-        const label = outgoingCall.mode === 'group' ? 'Group Voice Call' : outgoingCall.peerName;
+        const label =
+          outgoingCall.mode === 'group'
+            ? reqType === 'video'
+              ? 'Group Video Call'
+              : 'Group Voice Call'
+            : outgoingCall.peerName;
         callLoggedRef.current = false;
-        callMetaRef.current = { mode: outgoingCall.mode, label, accepted: false, seconds: 0 };
+        callMetaRef.current = { mode: outgoingCall.mode, label, callType: reqType, accepted: false, seconds: 0 };
+        setCallType(reqType);
         setCallLabel(label);
         setStatusText('Calling...');
         setSeconds(0);
@@ -191,9 +233,14 @@ export function VoiceCallOverlay({
           target: outgoingCall.mode === 'dm' ? outgoingCall.peerName : null,
           caller: memberName,
           mode: outgoingCall.mode,
+          callType: reqType,
         });
       } catch {
-        alert('Microphone access is needed to make a voice call.');
+        alert(
+          reqType === 'video'
+            ? 'Camera and microphone access are needed to make a video call.'
+            : 'Microphone access is needed to make a voice call.'
+        );
         cleanupAll();
       }
     })();
@@ -222,16 +269,16 @@ export function VoiceCallOverlay({
   useEffect(() => {
     const socket = getSocket();
 
-    const onIncoming = ({ caller, mode }: { caller: string; mode: 'dm' | 'group' }) => {
+    const onIncoming = ({ caller, mode, callType: incType }: { caller: string; mode: 'dm' | 'group'; callType?: 'audio' | 'video' }) => {
       if (caller.toLowerCase() === memberName.toLowerCase()) return;
       if (inCall) return;
-      setIncoming({ caller, mode });
+      setIncoming({ caller, mode, callType: incType === 'video' ? 'video' : 'audio' });
     };
 
     const onAccepted = async ({ acceptor }: { acceptor: string }) => {
       callMetaRef.current.accepted = true;
       try {
-        const stream = await ensureLocalMic();
+        const stream = await ensureLocalMic(callMetaRef.current.callType);
         const pc = createPeer(acceptor, stream);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
@@ -246,7 +293,11 @@ export function VoiceCallOverlay({
 
     const onDeclined = ({ decliner }: { decliner: string }) => {
       setStatusText(`${decliner} declined`);
-      logCallToChat('Voice call declined', callMetaRef.current.mode, callMetaRef.current.label);
+      logCallToChat(
+        declinedLabel(callMetaRef.current.callType),
+        callMetaRef.current.mode,
+        callMetaRef.current.label
+      );
       setTimeout(() => {
         if (peersRef.current.size === 0) cleanupAll();
       }, 1000);
@@ -254,7 +305,7 @@ export function VoiceCallOverlay({
 
     const onOffer = async ({ sender, sdp }: { sender: string; sdp: RTCSessionDescriptionInit }) => {
       try {
-        const stream = await ensureLocalMic();
+        const stream = await ensureLocalMic(callMetaRef.current.callType);
         const pc = createPeer(sender, stream);
         await pc.setRemoteDescription(new RTCSessionDescription(sdp));
         const answer = await pc.createAnswer();
@@ -291,8 +342,8 @@ export function VoiceCallOverlay({
         if (reason === 'disconnect' && inCall) {
           const meta = callMetaRef.current;
           const summary = meta.accepted || peersRef.current.size > 0
-            ? `Voice call · ${formatDuration(meta.seconds)}`
-            : 'Missed voice call';
+            ? `${callPrefix(meta.callType)} · ${formatDuration(meta.seconds)}`
+            : missedLabel(meta.callType);
           logCallToChat(summary, meta.mode, meta.label);
         }
         cleanupAll();
@@ -301,12 +352,13 @@ export function VoiceCallOverlay({
         peersRef.current.get(key)?.close();
         peersRef.current.delete(key);
         setConnectedPeers((prev) => prev.filter((p) => p.toLowerCase() !== key));
+        setRemoteStreams((prev) => prev.filter((p) => p.peerName.toLowerCase() !== key));
         if (peersRef.current.size === 0) {
           if (reason === 'disconnect' && inCall) {
             const meta = callMetaRef.current;
             const summary = meta.accepted
-              ? `Voice call · ${formatDuration(meta.seconds)}`
-              : 'Missed voice call';
+              ? `${callPrefix(meta.callType)} · ${formatDuration(meta.seconds)}`
+              : missedLabel(meta.callType);
             logCallToChat(summary, meta.mode, meta.label);
           }
           cleanupAll();
@@ -335,12 +387,19 @@ export function VoiceCallOverlay({
 
   async function acceptIncomingCall() {
     if (!incoming) return;
+    const incType = incoming.callType;
     try {
-      await ensureLocalMic();
+      await ensureLocalMic(incType);
       setInCall(true);
-      const label = incoming.mode === 'group' ? 'Group Voice Call' : incoming.caller;
+      const label =
+        incoming.mode === 'group'
+          ? incType === 'video'
+            ? 'Group Video Call'
+            : 'Group Voice Call'
+          : incoming.caller;
       callLoggedRef.current = false;
-      callMetaRef.current = { mode: incoming.mode, label, accepted: true, seconds: 0 };
+      callMetaRef.current = { mode: incoming.mode, label, callType: incType, accepted: true, seconds: 0 };
+      setCallType(incType);
       setCallLabel(label);
       setStatusText('Connecting...');
       setSeconds(0);
@@ -355,10 +414,15 @@ export function VoiceCallOverlay({
         target: incoming.caller,
         acceptor: memberName,
         mode: incoming.mode,
+        callType: incType,
       });
       setIncoming(null);
     } catch {
-      alert('Microphone permission is required to join the voice call.');
+      alert(
+        incType === 'video'
+          ? 'Camera and microphone permissions are required to join the video call.'
+          : 'Microphone permission is required to join the voice call.'
+      );
       declineIncomingCall();
     }
   }
@@ -381,12 +445,20 @@ export function VoiceCallOverlay({
     });
   }
 
+  function toggleCamera() {
+    const next = !camOff;
+    setCamOff(next);
+    localStreamRef.current?.getVideoTracks().forEach((t) => {
+      t.enabled = !next;
+    });
+  }
+
   function hangUp() {
     const meta = callMetaRef.current;
     const wasConnected = meta.accepted || connectedPeers.length > 0;
     const summary = wasConnected
-      ? `Voice call · ${formatDuration(meta.seconds)}`
-      : 'Missed voice call';
+      ? `${callPrefix(meta.callType)} · ${formatDuration(meta.seconds)}`
+      : missedLabel(meta.callType);
 
     logCallToChat(summary, meta.mode, meta.label);
 
@@ -414,7 +486,7 @@ export function VoiceCallOverlay({
         top: 18,
         right: 18,
         zIndex: 9999,
-        width: 320,
+        width: inCall && callType === 'video' ? 'min(440px, calc(100vw - 24px))' : 320,
         background: 'var(--bg-elevated)',
         border: '1px solid var(--accent)',
         borderRadius: 16,
@@ -439,12 +511,22 @@ export function VoiceCallOverlay({
                 justifyContent: 'center',
               }}
             >
-              <PhoneIncoming size={20} color="var(--accent)" />
+              {incoming.callType === 'video' ? (
+                <Video size={20} color="var(--accent)" />
+              ) : (
+                <PhoneIncoming size={20} color="var(--accent)" />
+              )}
             </div>
             <div>
               <div style={{ fontWeight: 700, fontSize: '0.95rem' }}>{incoming.caller}</div>
               <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                {incoming.mode === 'group' ? 'Incoming Group Voice Call...' : 'Incoming Voice Call...'}
+                {incoming.mode === 'group'
+                  ? incoming.callType === 'video'
+                    ? 'Incoming Group Video Call...'
+                    : 'Incoming Group Voice Call...'
+                  : incoming.callType === 'video'
+                    ? 'Incoming Video Call...'
+                    : 'Incoming Voice Call...'}
               </div>
             </div>
           </div>
@@ -458,7 +540,7 @@ export function VoiceCallOverlay({
               style={{ flex: 1, background: '#22c55e', borderColor: '#22c55e', color: '#fff' }}
               onClick={acceptIncomingCall}
             >
-              <Phone size={15} /> Accept
+              {incoming.callType === 'video' ? <Video size={15} /> : <Phone size={15} />} Accept
             </button>
           </div>
         </>
@@ -466,6 +548,83 @@ export function VoiceCallOverlay({
 
       {inCall && (
         <>
+          {callType === 'video' && (
+            <div
+              style={{
+                position: 'relative',
+                borderRadius: 12,
+                overflow: 'hidden',
+                background: '#090b10',
+                border: '1px solid var(--border)',
+                minHeight: 200,
+                display: 'grid',
+                gridTemplateColumns: remoteStreams.length > 1 ? 'repeat(2, 1fr)' : '1fr',
+                gap: 4,
+              }}
+            >
+              {remoteStreams.length === 0 ? (
+                <div
+                  style={{
+                    height: 200,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: 'var(--text-muted)',
+                    fontSize: '0.84rem',
+                  }}
+                >
+                  {statusText || 'Calling...'}
+                </div>
+              ) : (
+                remoteStreams.map((rp) => (
+                  <div key={rp.peerName} style={{ position: 'relative', height: remoteStreams.length > 1 ? 150 : 230 }}>
+                    <video
+                      autoPlay
+                      playsInline
+                      ref={(el) => {
+                        if (el && el.srcObject !== rp.stream) el.srcObject = rp.stream;
+                      }}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                    <span
+                      style={{
+                        position: 'absolute',
+                        left: 8,
+                        bottom: 8,
+                        fontSize: '0.72rem',
+                        padding: '2px 7px',
+                        borderRadius: 6,
+                        background: 'rgba(0,0,0,0.65)',
+                        color: '#fff',
+                      }}
+                    >
+                      {rp.peerName}
+                    </span>
+                  </div>
+                ))
+              )}
+
+              <video
+                ref={localVideoRef}
+                autoPlay
+                playsInline
+                muted
+                style={{
+                  position: 'absolute',
+                  right: 8,
+                  bottom: 8,
+                  width: 96,
+                  height: 72,
+                  borderRadius: 8,
+                  objectFit: 'cover',
+                  border: '1px solid rgba(255,255,255,0.35)',
+                  background: '#111827',
+                  transform: 'scaleX(-1)',
+                }}
+              />
+            </div>
+          )}
+
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <div
@@ -479,7 +638,7 @@ export function VoiceCallOverlay({
                   justifyContent: 'center',
                 }}
               >
-                <Volume2 size={19} color="#22c55e" />
+                {callType === 'video' ? <Video size={19} color="#22c55e" /> : <Volume2 size={19} color="#22c55e" />}
               </div>
               <div>
                 <div style={{ fontWeight: 700, fontSize: '0.94rem' }}>{callLabel}</div>
@@ -497,13 +656,19 @@ export function VoiceCallOverlay({
               {muted ? <MicOff size={15} color="#ef4444" /> : <Mic size={15} />}
               {muted ? 'Unmute' : 'Mute'}
             </button>
+            {callType === 'video' && (
+              <button type="button" className="btn btn-sm" style={{ flex: 1 }} onClick={toggleCamera}>
+                {camOff ? <VideoOff size={15} color="#ef4444" /> : <Video size={15} />}
+                {camOff ? 'Cam On' : 'Cam Off'}
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-sm"
               style={{ flex: 1, background: '#ef4444', borderColor: '#ef4444', color: '#fff' }}
               onClick={hangUp}
             >
-              <PhoneOff size={15} /> End Call
+              <PhoneOff size={15} /> End
             </button>
           </div>
         </>

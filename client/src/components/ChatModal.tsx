@@ -29,6 +29,7 @@ import {
   Sticker,
   Trash2,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
@@ -594,11 +595,27 @@ export function ChatModal({
                 onStartCall({
                   mode: activeChannel === 'group' ? 'group' : 'dm',
                   peerName: activeChannel,
+                  callType: 'audio',
                 })
               }
               title={activeChannel === 'group' ? 'Start Group Voice Call' : `Voice Call ${activeChannel}`}
             >
-              <Phone size={15} /> {activeChannel === 'group' ? 'Group Call' : 'Voice Call'}
+              <Phone size={15} /> {activeChannel === 'group' ? 'Voice' : 'Voice Call'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ background: 'rgba(99, 102, 241, 0.16)', borderColor: 'rgba(99, 102, 241, 0.45)', color: '#a5b4fc' }}
+              onClick={() =>
+                onStartCall({
+                  mode: activeChannel === 'group' ? 'group' : 'dm',
+                  peerName: activeChannel,
+                  callType: 'video',
+                })
+              }
+              title={activeChannel === 'group' ? 'Start Group Video Call' : `Video Call ${activeChannel}`}
+            >
+              <Video size={15} /> {activeChannel === 'group' ? 'Video' : 'Video Call'}
             </button>
             <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close chat">
               <X size={16} />
@@ -788,6 +805,7 @@ export function ChatModal({
 
                 if (m.msg_type === 'call') {
                   const isMissed = /missed|declined/i.test(m.body || '');
+                  const isVideo = /video/i.test(m.body || '');
                   return (
                     <div
                       key={m.id}
@@ -804,7 +822,9 @@ export function ChatModal({
                         color: 'var(--text)',
                       }}
                     >
-                      {isMissed ? (
+                      {isVideo ? (
+                        <Video size={14} color={isMissed ? '#ef4444' : '#22c55e'} />
+                      ) : isMissed ? (
                         <PhoneMissed size={14} color="#ef4444" />
                       ) : (
                         <Phone size={14} color="#22c55e" />
