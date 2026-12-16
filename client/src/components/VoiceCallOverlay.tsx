@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Maximize2, Mic, MicOff, Minimize2, MonitorOff, MonitorUp, Phone, PhoneIncoming, PhoneOff, Video, VideoOff, Volume2 } from 'lucide-react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { Eye, EyeOff, GripHorizontal, Maximize2, Mic, MicOff, Minimize2, Minus, MonitorOff, MonitorUp, Phone, PhoneIncoming, PhoneOff, Video, VideoOff, Volume2 } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
 
@@ -60,6 +60,8 @@ export function VoiceCallOverlay({
   const [screenSharing, setScreenSharing] = useState(false);
   const [screenAllowedPeers, setScreenAllowedPeers] = useState<string[]>([]);
   const [isFullScreen, setIsFullScreen] = useState(false);
+  const [isMinimized, setIsMinimized] = useState(false);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const [focusedVideo, setFocusedVideo] = useState<'self' | string | null>(null);
   const [seconds, setSeconds] = useState(0);
   const [statusText, setStatusText] = useState('');
@@ -68,6 +70,8 @@ export function VoiceCallOverlay({
   const screenStreamRef = useRef<MediaStream | null>(null);
   const screenAllowedPeersRef = useRef<Set<string>>(new Set());
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const videoSendersRef = useRef<Map<string, RTCRtpSender>>(new Map());
   const remoteAudiosRef = useRef<Map<string, HTMLAudioElement>>(new Map());
@@ -163,6 +167,8 @@ export function VoiceCallOverlay({
     setScreenSharing(false);
     setScreenAllowedPeers([]);
     setIsFullScreen(false);
+    setIsMinimized(false);
+    setPos(null);
     setFocusedVideo(null);
     setCallType('audio');
     setStatusText('');
@@ -586,30 +592,72 @@ export function VoiceCallOverlay({
   if (!incoming && !inCall) return null;
 
   const fullScreenActive = inCall && callType === 'video' && isFullScreen;
+  const minimizedActive = inCall && isMinimized && !fullScreenActive;
+
+  function handleDragStart(e: ReactPointerEvent<HTMLDivElement>) {
+    if (fullScreenActive) return;
+    if ((e.target as HTMLElement).closest('button')) return;
+    const el = cardRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    dragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: rect.left,
+      origY: rect.top,
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (!dragRef.current || !cardRef.current) return;
+      const dx = ev.clientX - dragRef.current.startX;
+      const dy = ev.clientY - dragRef.current.startY;
+      const w = cardRef.current.offsetWidth || 260;
+      const h = cardRef.current.offsetHeight || 60;
+      const nextX = Math.max(8, Math.min(window.innerWidth - w - 8, dragRef.current.origX + dx));
+      const nextY = Math.max(8, Math.min(window.innerHeight - h - 8, dragRef.current.origY + dy));
+      setPos({ x: nextX, y: nextY });
+    };
+
+    const onUp = () => {
+      dragRef.current = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }
 
   return (
     <div
+      ref={cardRef}
       style={{
         position: 'fixed',
-        top: fullScreenActive ? 0 : 18,
-        right: fullScreenActive ? 0 : 18,
-        left: fullScreenActive ? 0 : 'auto',
+        top: fullScreenActive ? 0 : pos ? pos.y : 18,
+        right: fullScreenActive ? 0 : pos ? 'auto' : 18,
+        left: fullScreenActive ? 0 : pos ? pos.x : 'auto',
         bottom: fullScreenActive ? 0 : 'auto',
         zIndex: 9999,
         width: fullScreenActive
           ? '100vw'
-          : inCall && callType === 'video'
-            ? 'min(440px, calc(100vw - 24px))'
-            : 320,
+          : minimizedActive
+            ? 'auto'
+            : inCall && callType === 'video'
+              ? 'min(440px, calc(100vw - 24px))'
+              : 320,
+        maxWidth: fullScreenActive ? '100vw' : 'calc(100vw - 16px)',
         height: fullScreenActive ? '100dvh' : 'auto',
         background: 'var(--bg-elevated)',
         border: fullScreenActive ? 'none' : '1px solid var(--accent)',
-        borderRadius: fullScreenActive ? 0 : 16,
-        padding: 16,
+        borderRadius: fullScreenActive ? 0 : minimizedActive ? 999 : 16,
+        padding: minimizedActive ? '8px 12px' : 16,
         boxShadow: '0 20px 60px rgba(0,0,0,0.6)',
         display: 'flex',
         flexDirection: 'column',
-        gap: 12,
+        gap: minimizedActive ? 0 : 12,
+        touchAction: 'none',
       }}
     >
       {incoming && !inCall && (
@@ -661,8 +709,94 @@ export function VoiceCallOverlay({
         </>
       )}
 
-      {inCall && (
+      {inCall && minimizedActive && (
+        <div
+          onPointerDown={handleDragStart}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            cursor: 'grab',
+            userSelect: 'none',
+          }}
+          title="Drag to move"
+        >
+          <GripHorizontal size={15} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+          <span
+            className="online-dot"
+            style={{ background: '#22c55e', flexShrink: 0 }}
+          />
+          <div style={{ minWidth: 0, marginRight: 4 }}>
+            <div
+              style={{
+                fontWeight: 700,
+                fontSize: '0.82rem',
+                maxWidth: 110,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {callLabel}
+            </div>
+            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+              {formatDuration(seconds)}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{ padding: '5px 7px' }}
+            onClick={toggleMute}
+            title={muted ? 'Unmute' : 'Mute'}
+          >
+            {muted ? <MicOff size={14} color="#ef4444" /> : <Mic size={14} />}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{ padding: '5px 7px' }}
+            onClick={() => setIsMinimized(false)}
+            title="Expand call window"
+          >
+            <Maximize2 size={14} />
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{ padding: '5px 7px', background: '#ef4444', borderColor: '#ef4444', color: '#fff' }}
+            onClick={hangUp}
+            title="End call"
+          >
+            <PhoneOff size={14} />
+          </button>
+        </div>
+      )}
+
+      {inCall && !minimizedActive && (
         <>
+          {!fullScreenActive && (
+            <div
+              onPointerDown={handleDragStart}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                padding: '2px 0',
+                marginTop: -6,
+                marginBottom: -4,
+                cursor: 'grab',
+                color: 'var(--text-muted)',
+                fontSize: '0.68rem',
+                userSelect: 'none',
+              }}
+              title="Drag to move call window"
+            >
+              <GripHorizontal size={15} />
+              <span>Drag to move</span>
+            </div>
+          )}
           {callType === 'video' && (() => {
             const isSelfMain = focusedVideo === 'self';
             const pinnedPeer =
@@ -910,8 +1044,18 @@ export function VoiceCallOverlay({
             );
           })()}
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div
+            onPointerDown={handleDragStart}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              cursor: fullScreenActive ? 'default' : 'grab',
+              userSelect: 'none',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
               <div
                 style={{
                   width: 38,
@@ -921,12 +1065,13 @@ export function VoiceCallOverlay({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
+                  flexShrink: 0,
                 }}
               >
                 {callType === 'video' ? <Video size={19} color="#22c55e" /> : <Volume2 size={19} color="#22c55e" />}
               </div>
-              <div>
-                <div style={{ fontWeight: 700, fontSize: '0.94rem' }}>{callLabel}</div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: '0.94rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{callLabel}</div>
                 <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
                   {connectedPeers.length > 0
                     ? `${statusText} · ${formatDuration(seconds)}`
@@ -934,18 +1079,31 @@ export function VoiceCallOverlay({
                 </div>
               </div>
             </div>
-            {callType === 'video' && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setIsFullScreen((fs) => !fs)}
-                title={isFullScreen ? 'Minimize video call' : 'Full screen video call'}
-                aria-label={isFullScreen ? 'Exit full screen' : 'Full screen'}
-              >
-                {isFullScreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-                {isFullScreen ? 'Mini' : 'Full'}
-              </button>
-            )}
+            <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+              {!fullScreenActive && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setIsMinimized(true)}
+                  title="Minimize call to compact bar"
+                  aria-label="Minimize call"
+                >
+                  <Minus size={15} />
+                </button>
+              )}
+              {callType === 'video' && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setIsFullScreen((fs) => !fs)}
+                  title={isFullScreen ? 'Minimize video call' : 'Full screen video call'}
+                  aria-label={isFullScreen ? 'Exit full screen' : 'Full screen'}
+                >
+                  {isFullScreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                  {isFullScreen ? 'Mini' : 'Full'}
+                </button>
+              )}
+            </div>
           </div>
 
           {callType === 'video' && screenSharing && connectedPeers.length > 0 && (
