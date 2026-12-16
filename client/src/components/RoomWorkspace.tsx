@@ -810,9 +810,28 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
               {soundEnabled ? <Bell size={14} /> : <BellOff size={14} />}
             </button>
             {myRole === 'admin' && (
-              <button type="button" className="btn btn-sm btn-primary" onClick={() => setShowAdmin(true)}>
-                <Shield size={14} /> Admin
-              </button>
+              <>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => setShowAdmin(true)}>
+                  <Shield size={14} /> Admin
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  title="Permanently delete this room"
+                  onClick={async () => {
+                    if (!room) return;
+                    if (!window.confirm(`Permanently delete room "${room.name}" (${room.code}) for everyone?`)) return;
+                    try {
+                      await api.deleteRoom(room.code, auth);
+                      onRoomDeleted(room.code);
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Failed to delete room');
+                    }
+                  }}
+                >
+                  <Trash2 size={14} /> Delete Room
+                </button>
+              </>
             )}
             <ThemeSwitcher theme={theme} onChange={onChangeTheme} />
           </div>
@@ -890,7 +909,20 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
             </div>
           )}
 
-          {error && <div className="error-banner">{error}</div>}
+          {error && (
+            <div className="error-banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+              <span>{error}</span>
+              {/not found/i.test(error) && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  onClick={() => onRoomDeleted(session.code)}
+                >
+                  Remove &amp; Return to Lobby
+                </button>
+              )}
+            </div>
+          )}
 
           {canEdit && (
             <div

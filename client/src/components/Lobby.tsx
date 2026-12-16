@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { Camera, Lock, Plus, Users, ArrowRight, Sparkles, Ticket, Image as ImageIcon } from 'lucide-react';
+import { Camera, Lock, Plus, Users, ArrowRight, Sparkles, Ticket, Trash2, Image as ImageIcon } from 'lucide-react';
 import { api } from '../lib/api';
 import { resizeImageToAvatarDataUrl } from '../lib/avatar';
 import type { ThemeId } from '../lib/theme';
@@ -13,6 +13,7 @@ interface LobbyProps {
   theme: ThemeId;
   onChangeTheme: (theme: ThemeId) => void;
   onEnterRoom: (session: SavedSession) => void;
+  onRemoveRecentRoom: (code: string) => void;
 }
 
 export function Lobby({
@@ -22,6 +23,7 @@ export function Lobby({
   theme,
   onChangeTheme,
   onEnterRoom,
+  onRemoveRecentRoom,
 }: LobbyProps) {
   const [mode, setMode] = useState<'join' | 'create'>(initialRoomCode ? 'join' : 'create');
   const [roomName, setRoomName] = useState('');
@@ -340,9 +342,32 @@ export function Lobby({
                     Code: {s.code} · as {s.memberName}
                   </div>
                 </div>
-                <button type="button" className="btn btn-sm" onClick={() => onEnterRoom(s)}>
-                  Rejoin
-                </button>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button type="button" className="btn btn-sm" onClick={() => onEnterRoom(s)}>
+                    Rejoin
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    title="Delete room"
+                    onClick={async () => {
+                      if (!window.confirm(`Delete room "${s.name}" (${s.code})?`)) return;
+                      try {
+                        await api.deleteRoom(s.code, { memberName: s.memberName, passcode: s.passcode });
+                        onRemoveRecentRoom(s.code);
+                      } catch (err) {
+                        const msg = err instanceof Error ? err.message : '';
+                        if (/not found/i.test(msg)) {
+                          onRemoveRecentRoom(s.code);
+                        } else if (window.confirm(`${msg || 'Could not delete from server.'}\n\nRemove "${s.name}" from your Recent Rooms list?`)) {
+                          onRemoveRecentRoom(s.code);
+                        }
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
