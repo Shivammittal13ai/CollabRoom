@@ -1068,28 +1068,9 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
               {soundEnabled ? <Bell size={14} /> : <BellOff size={14} />}
             </button>
             {myRole === 'admin' && (
-              <>
-                <button type="button" className="btn btn-sm btn-primary" onClick={() => setShowAdmin(true)}>
-                  <Shield size={14} /> Admin{roomEditRequests.length > 0 ? ` (${roomEditRequests.length})` : ''}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-danger"
-                  title="Permanently delete this room"
-                  onClick={async () => {
-                    if (!room) return;
-                    if (!window.confirm(`Permanently delete room "${room.name}" (${room.code}) for everyone?`)) return;
-                    try {
-                      await api.deleteRoom(room.code, auth);
-                      onRoomDeleted(room.code);
-                    } catch (err) {
-                      setError(err instanceof Error ? err.message : 'Failed to delete room');
-                    }
-                  }}
-                >
-                  <Trash2 size={14} /> Delete Room
-                </button>
-              </>
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => setShowAdmin(true)}>
+                <Shield size={14} /> Admin{roomEditRequests.length > 0 ? ` (${roomEditRequests.length})` : ''}
+              </button>
             )}
             <ThemeSwitcher theme={theme} onChange={onChangeTheme} />
           </div>
