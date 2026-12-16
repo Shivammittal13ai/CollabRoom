@@ -456,8 +456,7 @@ dialog::backdrop {
   border-bottom: 1px solid var(--border);
   background: var(--bg-topbar);
   backdrop-filter: blur(10px);
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 10;
 }
 
