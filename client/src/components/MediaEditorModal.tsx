@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowLeft, Camera, Download, FileText, History, MessageSquare, RotateCcw, Save, Send, X } from 'lucide-react';
+import { ArrowLeft, Camera, Download, History, MessageSquare, RotateCcw, Save, Send, X } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
 import type { Comment, Folder, ItemVersion, MemberRole, RoomItem } from '../types';
 import { Modal } from './Modal';
+import { FileThumbnail } from './FileThumbnail';
 import { ImageEditor } from './ImageEditor';
 import { VideoTrimmer } from './VideoTrimmer';
 
@@ -238,22 +239,31 @@ export function MediaEditorModal({
               />
             )}
             {item.kind === 'file' && (
-              <div className="canvas-wrap" style={{ flexDirection: 'column', gap: 14, padding: 24, textAlign: 'center' }}>
-                <FileText size={60} color="var(--accent)" />
-                <div>
-                  <div style={{ fontWeight: 600, marginBottom: 4 }}>{item.original_name}</div>
-                  <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>{item.mime_type}</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="canvas-wrap" style={{ height: 360, padding: 0, overflow: 'hidden' }}>
+                  {item.mime_type === 'application/pdf' || item.original_name.toLowerCase().endsWith('.pdf') ? (
+                    <iframe
+                      src={cacheBustUrl}
+                      title={item.title}
+                      style={{ width: '100%', height: '100%', border: 'none', borderRadius: 8 }}
+                    />
+                  ) : (
+                    <FileThumbnail
+                      url={cacheBustUrl}
+                      fileName={item.original_name}
+                      mimeType={item.mime_type}
+                      mode="full"
+                    />
+                  )}
                 </div>
-                {item.mime_type === 'application/pdf' && (
-                  <iframe
-                    src={cacheBustUrl}
-                    title={item.title}
-                    style={{ width: '100%', height: 300, border: 'none', borderRadius: 8 }}
-                  />
-                )}
-                <a href={cacheBustUrl} download={item.original_name} className="btn btn-primary" style={{ textDecoration: 'none' }}>
-                  <Download size={15} /> Download File
-                </a>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {item.original_name}
+                  </div>
+                  <a href={cacheBustUrl} download={item.original_name} className="btn btn-sm btn-primary" style={{ textDecoration: 'none', flexShrink: 0 }}>
+                    <Download size={14} /> Download File
+                  </a>
+                </div>
               </div>
             )}
           </div>

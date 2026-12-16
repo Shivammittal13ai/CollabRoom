@@ -6,6 +6,7 @@ interface FileThumbnailProps {
   url: string;
   fileName: string;
   mimeType: string;
+  mode?: 'thumb' | 'full';
 }
 
 function getExtension(fileName: string, mimeType: string): string {
@@ -22,7 +23,7 @@ const TEXT_EXTS = new Set([
   'CSS', 'XML', 'YAML', 'YML', 'LOG', 'SQL', 'INI', 'CONF', 'SH',
 ]);
 
-export function FileThumbnail({ url, fileName, mimeType }: FileThumbnailProps) {
+export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileThumbnailProps) {
   const ext = getExtension(fileName, mimeType);
   const isXlsx =
     ext === 'XLSX' ||
@@ -58,6 +59,11 @@ export function FileThumbnail({ url, fileName, mimeType }: FileThumbnailProps) {
   useEffect(() => {
     let cancelled = false;
 
+    const maxRows = mode === 'full' ? 40 : 7;
+    const maxCols = mode === 'full' ? 10 : 4;
+    const maxCellLen = mode === 'full' ? 40 : 18;
+    const maxTextLen = mode === 'full' ? 8000 : 450;
+
     if (isXlsx || isCsv) {
       fetch(url)
         .then((res) => (res.ok ? res.blob() : Promise.reject()))
@@ -67,21 +73,21 @@ export function FileThumbnail({ url, fileName, mimeType }: FileThumbnailProps) {
             const rows = await readSheet(blob);
             if (!cancelled && rows.length > 0) {
               setSheetRows(
-                rows.slice(0, 7).map((r) =>
-                  r.slice(0, 4).map((cell) => (cell == null ? '' : String(cell).slice(0, 18)))
+                rows.slice(0, maxRows).map((r) =>
+                  r.slice(0, maxCols).map((cell) => (cell == null ? '' : String(cell).slice(0, maxCellLen)))
                 )
               );
             }
           } else {
             const txt = await blob.text();
             if (!cancelled && txt.trim()) {
-              const lines = txt.split(/\r?\n/).filter(Boolean).slice(0, 7);
+              const lines = txt.split(/\r?\n/).filter(Boolean).slice(0, maxRows);
               setSheetRows(
                 lines.map((line) =>
                   line
                     .split(',')
-                    .slice(0, 4)
-                    .map((c) => c.replace(/^"|"$/g, '').slice(0, 18))
+                    .slice(0, maxCols)
+                    .map((c) => c.replace(/^"|"$/g, '').slice(0, maxCellLen))
                 )
               );
             }
@@ -93,7 +99,7 @@ export function FileThumbnail({ url, fileName, mimeType }: FileThumbnailProps) {
         .then((res) => (res.ok ? res.text() : Promise.reject()))
         .then((txt) => {
           if (!cancelled && txt) {
-            setTextSnippet(txt.slice(0, 450));
+            setTextSnippet(txt.slice(0, maxTextLen));
           }
         })
         .catch(() => {});
@@ -102,7 +108,7 @@ export function FileThumbnail({ url, fileName, mimeType }: FileThumbnailProps) {
     return () => {
       cancelled = true;
     };
-  }, [url, isXlsx, isCsv, isText]);
+  }, [url, isXlsx, isCsv, isText, mode]);
 
   // Live Excel / CSV Miniature Grid Preview
   if (isSpreadsheet && sheetRows && sheetRows.length > 0) {
@@ -138,13 +144,13 @@ export function FileThumbnail({ url, fileName, mimeType }: FileThumbnailProps) {
           </span>
           <span style={{ opacity: 0.85, fontWeight: 500 }}>Preview</span>
         </div>
-        <div style={{ padding: 6, flex: 1, overflow: 'hidden' }}>
+        <div style={{ padding: mode === 'full' ? 10 : 6, flex: 1, overflow: mode === 'full' ? 'auto' : 'hidden' }}>
           <table
             style={{
               width: '100%',
               borderCollapse: 'collapse',
-              fontSize: '0.62rem',
-              tableLayout: 'fixed',
+              fontSize: mode === 'full' ? '0.78rem' : '0.62rem',
+              tableLayout: mode === 'full' ? 'auto' : 'fixed',
             }}
           >
             <tbody>
@@ -155,7 +161,7 @@ export function FileThumbnail({ url, fileName, mimeType }: FileThumbnailProps) {
                       key={cIdx}
                       style={{
                         border: '1px solid #cbd5e1',
-                        padding: '2px 4px',
+                        padding: mode === 'full' ? '5px 8px' : '2px 4px',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
@@ -207,13 +213,13 @@ export function FileThumbnail({ url, fileName, mimeType }: FileThumbnailProps) {
         <pre
           style={{
             margin: 0,
-            padding: '7px 9px',
-            fontSize: '0.62rem',
-            lineHeight: 1.4,
+            padding: mode === 'full' ? '12px 14px' : '7px 9px',
+            fontSize: mode === 'full' ? '0.78rem' : '0.62rem',
+            lineHeight: 1.45,
             fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
-            overflow: 'hidden',
+            overflow: mode === 'full' ? 'auto' : 'hidden',
             flex: 1,
           }}
         >
