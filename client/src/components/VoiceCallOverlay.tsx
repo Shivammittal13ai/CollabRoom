@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Mic, MicOff, MonitorOff, MonitorUp, Phone, PhoneIncoming, PhoneOff, Video, VideoOff, Volume2 } from 'lucide-react';
+import { Eye, EyeOff, Maximize2, Mic, MicOff, Minimize2, MonitorOff, MonitorUp, Phone, PhoneIncoming, PhoneOff, Video, VideoOff, Volume2 } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
 
@@ -59,6 +59,7 @@ export function VoiceCallOverlay({
   const [camOff, setCamOff] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
   const [screenAllowedPeers, setScreenAllowedPeers] = useState<string[]>([]);
+  const [isFullScreen, setIsFullScreen] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [statusText, setStatusText] = useState('');
 
@@ -152,6 +153,7 @@ export function VoiceCallOverlay({
     setCamOff(false);
     setScreenSharing(false);
     setScreenAllowedPeers([]);
+    setIsFullScreen(false);
     setCallType('audio');
     setStatusText('');
     callMetaRef.current = { mode: 'dm', label: '', callType: 'audio', accepted: false, seconds: 0 };
@@ -573,17 +575,26 @@ export function VoiceCallOverlay({
 
   if (!incoming && !inCall) return null;
 
+  const fullScreenActive = inCall && callType === 'video' && isFullScreen;
+
   return (
     <div
       style={{
         position: 'fixed',
-        top: 18,
-        right: 18,
+        top: fullScreenActive ? 0 : 18,
+        right: fullScreenActive ? 0 : 18,
+        left: fullScreenActive ? 0 : 'auto',
+        bottom: fullScreenActive ? 0 : 'auto',
         zIndex: 9999,
-        width: inCall && callType === 'video' ? 'min(440px, calc(100vw - 24px))' : 320,
+        width: fullScreenActive
+          ? '100vw'
+          : inCall && callType === 'video'
+            ? 'min(440px, calc(100vw - 24px))'
+            : 320,
+        height: fullScreenActive ? '100dvh' : 'auto',
         background: 'var(--bg-elevated)',
-        border: '1px solid var(--accent)',
-        borderRadius: 16,
+        border: fullScreenActive ? 'none' : '1px solid var(--accent)',
+        borderRadius: fullScreenActive ? 0 : 16,
         padding: 16,
         boxShadow: '0 20px 60px rgba(0,0,0,0.6)',
         display: 'flex',
@@ -650,7 +661,8 @@ export function VoiceCallOverlay({
                 overflow: 'hidden',
                 background: '#090b10',
                 border: '1px solid var(--border)',
-                minHeight: 200,
+                minHeight: fullScreenActive ? 0 : 200,
+                flex: fullScreenActive ? 1 : undefined,
                 display: 'grid',
                 gridTemplateColumns: remoteStreams.length > 1 ? 'repeat(2, 1fr)' : '1fr',
                 gap: 4,
@@ -659,7 +671,7 @@ export function VoiceCallOverlay({
               {remoteStreams.length === 0 ? (
                 <div
                   style={{
-                    height: 200,
+                    height: fullScreenActive ? '100%' : 200,
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -671,14 +683,26 @@ export function VoiceCallOverlay({
                 </div>
               ) : (
                 remoteStreams.map((rp) => (
-                  <div key={rp.peerName} style={{ position: 'relative', height: remoteStreams.length > 1 ? 150 : 230 }}>
+                  <div
+                    key={rp.peerName}
+                    style={{
+                      position: 'relative',
+                      height: fullScreenActive ? '100%' : remoteStreams.length > 1 ? 150 : 230,
+                      minHeight: 0,
+                    }}
+                  >
                     <video
                       autoPlay
                       playsInline
                       ref={(el) => {
                         if (el && el.srcObject !== rp.stream) el.srcObject = rp.stream;
                       }}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: fullScreenActive ? 'contain' : 'cover',
+                        display: 'block',
+                      }}
                     />
                     <span
                       style={{
@@ -705,10 +729,10 @@ export function VoiceCallOverlay({
                 muted
                 style={{
                   position: 'absolute',
-                  right: 8,
-                  bottom: 8,
-                  width: 96,
-                  height: 72,
+                  right: fullScreenActive ? 14 : 8,
+                  bottom: fullScreenActive ? 14 : 8,
+                  width: fullScreenActive ? 156 : 96,
+                  height: fullScreenActive ? 116 : 72,
                   borderRadius: 8,
                   objectFit: 'cover',
                   border: '1px solid rgba(255,255,255,0.35)',
@@ -743,6 +767,18 @@ export function VoiceCallOverlay({
                 </div>
               </div>
             </div>
+            {callType === 'video' && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setIsFullScreen((fs) => !fs)}
+                title={isFullScreen ? 'Minimize video call' : 'Full screen video call'}
+                aria-label={isFullScreen ? 'Exit full screen' : 'Full screen'}
+              >
+                {isFullScreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                {isFullScreen ? 'Mini' : 'Full'}
+              </button>
+            )}
           </div>
 
           {callType === 'video' && screenSharing && connectedPeers.length > 0 && (
