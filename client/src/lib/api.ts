@@ -554,6 +554,18 @@ export const api = {
     );
   },
 
+  addChatGroupMembers(code: string, groupId: string, members: string[], auth: AuthContext) {
+    return request<ChatGroup>(
+      `/api/rooms/${encodeURIComponent(code)}/chat-groups/${encodeURIComponent(groupId)}/members`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ members }),
+      },
+      auth
+    );
+  },
+
   sendAttachment(
     code: string,
     file: File,

@@ -477,6 +477,13 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
     const onChatGroupCreated = (group: ChatGroup) => {
       setChatGroups((prev) => (prev.some((g) => g.id === group.id) ? prev : [...prev, group]));
     };
+    const onChatGroupUpdated = (group: ChatGroup) => {
+      setChatGroups((prev) =>
+        prev.some((g) => g.id === group.id)
+          ? prev.map((g) => (g.id === group.id ? group : g))
+          : [...prev, group]
+      );
+    };
     const onChatGroupDeleted = ({ id }: { id: string }) => {
       setChatGroups((prev) => prev.filter((g) => g.id !== id));
       setMessages((prev) => prev.filter((m) => m.recipient !== `group:${id}`));
@@ -568,6 +575,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
     socket.on('activity:added', onActivityAdded);
     socket.on('chat:message', onChatMessage);
     socket.on('chat_group:created', onChatGroupCreated);
+    socket.on('chat_group:updated', onChatGroupUpdated);
     socket.on('chat_group:deleted', onChatGroupDeleted);
     socket.on('chat:receipts_updated', onChatReceipts);
     socket.on('chat:message_updated', onChatUpdated);
@@ -593,6 +601,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       socket.off('activity:added', onActivityAdded);
       socket.off('chat:message', onChatMessage);
       socket.off('chat_group:created', onChatGroupCreated);
+      socket.off('chat_group:updated', onChatGroupUpdated);
       socket.off('chat_group:deleted', onChatGroupDeleted);
       socket.off('chat:receipts_updated', onChatReceipts);
       socket.off('chat:message_updated', onChatUpdated);
@@ -2203,6 +2212,13 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
         chatGroups={chatGroups}
         onChatGroupCreated={(group) =>
           setChatGroups((prev) => (prev.some((g) => g.id === group.id) ? prev : [...prev, group]))
+        }
+        onChatGroupUpdated={(group) =>
+          setChatGroups((prev) =>
+            prev.some((g) => g.id === group.id)
+              ? prev.map((g) => (g.id === group.id ? group : g))
+              : [...prev, group]
+          )
         }
         onChatGroupDeleted={(id) => {
           setChatGroups((prev) => prev.filter((g) => g.id !== id));

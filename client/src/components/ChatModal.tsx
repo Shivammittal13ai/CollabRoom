@@ -33,6 +33,7 @@ import {
   Star,
   Sticker,
   Trash2,
+  UserPlus,
   Users,
   Video,
   X,
@@ -59,6 +60,7 @@ interface ChatModalProps {
   onSelectChannel: (channel: string) => void;
   chatGroups: ChatGroup[];
   onChatGroupCreated?: (group: ChatGroup) => void;
+  onChatGroupUpdated?: (group: ChatGroup) => void;
   onChatGroupDeleted?: (groupId: string) => void;
   onStartCall: (req: ActiveCallRequest) => void;
   onOpenMediaRef?: (itemId: string) => void;
@@ -190,6 +192,7 @@ export function ChatModal({
   onSelectChannel,
   chatGroups,
   onChatGroupCreated,
+  onChatGroupUpdated,
   onChatGroupDeleted,
   onStartCall,
   onOpenMediaRef,
@@ -225,6 +228,10 @@ export function ChatModal({
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
   const [showStarredOnly, setShowStarredOnly] = useState(false);
   const [showChatInfoPanel, setShowChatInfoPanel] = useState(false);
+  const [showAddMembersPanel, setShowAddMembersPanel] = useState(false);
+  const [membersToAdd, setMembersToAdd] = useState<string[]>([]);
+  const [addingMembers, setAddingMembers] = useState(false);
+  const [addMembersError, setAddMembersError] = useState<string | null>(null);
   const clearStorageKey = `collabroom_cleared_${roomCode}_${auth.memberName.toLowerCase()}`;
   const [clearedAtByChannel, setClearedAtByChannel] = useState<Record<string, number>>(() => {
     try {
@@ -370,6 +377,9 @@ export function ChatModal({
   useEffect(() => {
     setShowHeaderMenu(false);
     setShowChatInfoPanel(false);
+    setShowAddMembersPanel(false);
+    setMembersToAdd([]);
+    setAddMembersError(null);
     setShowStarredOnly(false);
     setHeaderSearchQuery('');
     setShowHeaderSearch(false);
@@ -491,6 +501,40 @@ export function ChatModal({
     setNewGroupMembers((prev) =>
       prev.includes(name) ? prev.filter((m) => m !== name) : [...prev, name]
     );
+  }
+
+  const availableMembersToAdd = useMemo(() => {
+    if (!activePrivateGroup) return [];
+    const existing = new Set(activePrivateGroup.members.map((m) => m.toLowerCase()));
+    return peerNames.filter((name) => !existing.has(name.toLowerCase()));
+  }, [activePrivateGroup, peerNames]);
+
+  function toggleMemberToAdd(name: string) {
+    setAddMembersError(null);
+    setMembersToAdd((prev) =>
+      prev.includes(name) ? prev.filter((m) => m !== name) : [...prev, name]
+    );
+  }
+
+  async function handleAddMembersToGroup(e: FormEvent) {
+    e.preventDefault();
+    if (!activePrivateGroup || addingMembers) return;
+    if (membersToAdd.length === 0) {
+      setAddMembersError('Select at least 1 member to add.');
+      return;
+    }
+    setAddMembersError(null);
+    setAddingMembers(true);
+    try {
+      const updated = await api.addChatGroupMembers(roomCode, activePrivateGroup.id, membersToAdd, auth);
+      onChatGroupUpdated?.(updated);
+      setMembersToAdd([]);
+      setShowAddMembersPanel(false);
+    } catch (err) {
+      setAddMembersError(err instanceof Error ? err.message : 'Failed to add members');
+    } finally {
+      setAddingMembers(false);
+    }
   }
 
   async function handleSend(e: FormEvent) {
@@ -823,6 +867,7 @@ export function ChatModal({
                     style={{ fontSize: '0.82rem', padding: '7px 10px' }}
                     onClick={() => {
                       setShowChatInfoPanel((v) => !v);
+                      setShowAddMembersPanel(false);
                       setShowHeaderMenu(false);
                     }}
                   >
@@ -831,6 +876,25 @@ export function ChatModal({
                       <span>{activeChannel === 'group' || activePrivateGroup ? 'Group info' : 'Contact info'}</span>
                     </span>
                   </button>
+                  {activePrivateGroup && (
+                    <button
+                      type="button"
+                      className="nav-item"
+                      style={{ fontSize: '0.82rem', padding: '7px 10px' }}
+                      onClick={() => {
+                        setShowAddMembersPanel((v) => !v);
+                        setShowChatInfoPanel(false);
+                        setAddMembersError(null);
+                        setMembersToAdd([]);
+                        setShowHeaderMenu(false);
+                      }}
+                    >
+                      <span className="nav-item-left" style={{ gap: 8 }}>
+                        <UserPlus size={14} />
+                        <span>Add members</span>
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="nav-item"
@@ -1266,9 +1330,26 @@ export function ChatModal({
                         ? `${activePrivateGroup.name} · Private Group`
                         : `Direct Chat · ${activeChannel}`}
                   </strong>
-                  <button type="button" className="btn btn-sm" style={{ padding: '2px 6px' }} onClick={() => setShowChatInfoPanel(false)}>
-                    <X size={13} />
-                  </button>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    {activePrivateGroup && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ padding: '2px 8px', fontSize: '0.72rem', gap: 4 }}
+                        onClick={() => {
+                          setShowChatInfoPanel(false);
+                          setShowAddMembersPanel(true);
+                          setAddMembersError(null);
+                          setMembersToAdd([]);
+                        }}
+                      >
+                        <UserPlus size={12} /> Add member
+                      </button>
+                    )}
+                    <button type="button" className="btn btn-sm" style={{ padding: '2px 6px' }} onClick={() => setShowChatInfoPanel(false)}>
+                      <X size={13} />
+                    </button>
+                  </div>
                 </div>
                 <div style={{ color: 'var(--text-muted)', fontSize: '0.76rem', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                   {activePrivateGroup
@@ -1282,6 +1363,94 @@ export function ChatModal({
                       : <span>Only you and {activeChannel} can see these messages.</span>}
                 </div>
               </div>
+            )}
+
+            {/* Add Members to Private Group Panel */}
+            {showAddMembersPanel && activePrivateGroup && (
+              <form
+                onSubmit={handleAddMembersToGroup}
+                style={{
+                  padding: '10px 12px',
+                  marginBottom: 8,
+                  borderRadius: 10,
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-strong)',
+                  fontSize: '0.8rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <UserPlus size={14} color="var(--accent)" />
+                    Add members to {activePrivateGroup.name}
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ padding: '2px 6px' }}
+                    onClick={() => setShowAddMembersPanel(false)}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+
+                {availableMembersToAdd.length === 0 ? (
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                    All room members are already in this private group.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    {availableMembersToAdd.map((name) => (
+                      <label
+                        key={name}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          fontSize: '0.78rem',
+                          padding: '4px 8px',
+                          borderRadius: 8,
+                          background: 'var(--bg-elevated)',
+                          border: '1px solid var(--border)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={membersToAdd.includes(name)}
+                          onChange={() => toggleMemberToAdd(name)}
+                        />
+                        <span>{name}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+
+                {addMembersError && (
+                  <div style={{ fontSize: '0.74rem', color: '#f87171' }}>{addMembersError}</div>
+                )}
+
+                {availableMembersToAdd.length > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setShowAddMembersPanel(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn btn-sm btn-primary"
+                      disabled={addingMembers}
+                    >
+                      {addingMembers ? 'Adding...' : 'Add Selected'}
+                    </button>
+                  </div>
+                )}
+              </form>
             )}
             {/* Pinned Message Banner (supports multiple pinned messages + click to jump) */}
             {activePinned && (

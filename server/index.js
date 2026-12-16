@@ -1418,6 +1418,52 @@ app.delete('/api/rooms/:code/chat-groups/:groupId', verifyRoomAccess, async (req
   res.json({ deleted: group.id });
 });
 
+app.post('/api/rooms/:code/chat-groups/:groupId/members', verifyRoomAccess, async (req, res) => {
+  const group = await db.get(
+    'SELECT * FROM chat_groups WHERE id = ? AND room_code = ?',
+    req.params.groupId,
+    req.room.code
+  );
+  if (!group) return res.status(404).json({ error: 'Private group not found.' });
+  if (!canAccessChatGroup(group, req.memberName, req.memberRole)) {
+    return res.status(403).json({ error: 'You do not have access to this private group.' });
+  }
+
+  const incoming = Array.isArray(req.body?.members) ? req.body.members : [];
+  const existing = parseGroupMembers(group);
+  const seen = new Set(existing.map((m) => m.trim().toLowerCase()));
+  const merged = [...existing];
+  for (const m of incoming) {
+    const trimmed = String(m || '').trim();
+    if (!trimmed) continue;
+    const lower = trimmed.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    merged.push(trimmed);
+  }
+
+  if (merged.length === existing.length) {
+    return res.status(400).json({ error: 'Select at least one new member to add.' });
+  }
+
+  await db.run(
+    'UPDATE chat_groups SET members = ? WHERE id = ? AND room_code = ?',
+    JSON.stringify(merged),
+    group.id,
+    req.room.code
+  );
+
+  const payload = { ...group, members: merged };
+  const targets = await getChatGroupTargetNames(req.room.code, payload);
+  let emitter = io;
+  for (const t of targets) {
+    emitter = emitter.to(`user:${req.room.code}:${t}`);
+  }
+  if (targets.length > 0) emitter.emit('chat_group:updated', payload);
+
+  res.json(payload);
+});
+
 app.get('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
   const me = req.memberName.toLowerCase();
   const groups = await db.all('SELECT * FROM chat_groups WHERE room_code = ?', req.room.code);
