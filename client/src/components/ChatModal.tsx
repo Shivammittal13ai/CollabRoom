@@ -3,8 +3,10 @@ import EmojiPicker, { Theme as EmojiTheme, type EmojiClickData } from 'emoji-pic
 import {
   Check,
   CheckCheck,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Copy,
   Download,
   ExternalLink,
@@ -18,6 +20,7 @@ import {
   Lock,
   MessageCircle,
   Mic,
+  MoreVertical,
   Paperclip,
   Phone,
   PhoneMissed,
@@ -215,6 +218,14 @@ export function ChatModal({
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [groupError, setGroupError] = useState<string | null>(null);
 
+  // WhatsApp-style header Search, 3-dots menu, Starred filter & Chat Info
+  const [showHeaderSearch, setShowHeaderSearch] = useState(false);
+  const [headerSearchQuery, setHeaderSearchQuery] = useState('');
+  const [searchMatchIdx, setSearchMatchIdx] = useState(0);
+  const [showHeaderMenu, setShowHeaderMenu] = useState(false);
+  const [showStarredOnly, setShowStarredOnly] = useState(false);
+  const [showChatInfoPanel, setShowChatInfoPanel] = useState(false);
+
   const bottomRef = useRef<HTMLDivElement>(null);
   const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const inputRef = useRef<HTMLInputElement>(null);
@@ -326,6 +337,30 @@ export function ChatModal({
     () => visibleMessages.filter((m) => Boolean(m.pinned)),
     [visibleMessages]
   );
+
+  const displayedMessages = useMemo(() => {
+    if (!showStarredOnly) return visibleMessages;
+    const me = auth.memberName.toLowerCase();
+    return visibleMessages.filter((m) =>
+      parseList(m.starred_by).some((u) => u.toLowerCase() === me)
+    );
+  }, [visibleMessages, showStarredOnly, auth.memberName]);
+
+  const searchMatches = useMemo(() => {
+    const q = headerSearchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return displayedMessages
+      .filter((m) => (m.body || '').toLowerCase().includes(q) || m.sender.toLowerCase().includes(q))
+      .map((m) => m.id);
+  }, [displayedMessages, headerSearchQuery]);
+
+  useEffect(() => {
+    setShowHeaderMenu(false);
+    setShowChatInfoPanel(false);
+    setShowStarredOnly(false);
+    setHeaderSearchQuery('');
+    setShowHeaderSearch(false);
+  }, [activeChannel]);
 
   const safePinnedIdx = pinnedMessages.length > 0 ? Math.min(pinnedIdx, pinnedMessages.length - 1) : 0;
   const activePinned = pinnedMessages[safePinnedIdx] || null;
@@ -672,24 +707,13 @@ export function ChatModal({
               </span>
             )}
           </div>
-          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-            {activePrivateGroup &&
-              (myRole === 'admin' || activePrivateGroup.created_by.toLowerCase() === auth.memberName.toLowerCase()) && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-danger"
-                  onClick={() => handleDeletePrivateGroup(activePrivateGroup.id)}
-                  title="Delete private group"
-                >
-                  <Trash2 size={14} />
-                </button>
-              )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, position: 'relative' }}>
             {!activePrivateGroup && (
               <>
                 <button
                   type="button"
                   className="btn btn-sm"
-                  style={{ background: 'rgba(34, 197, 94, 0.16)', borderColor: 'rgba(34, 197, 94, 0.4)', color: '#22c55e' }}
+                  style={{ padding: '6px 9px', background: 'rgba(34, 197, 94, 0.14)', borderColor: 'rgba(34, 197, 94, 0.38)', color: '#22c55e' }}
                   onClick={() =>
                     onStartCall({
                       mode: activeChannel === 'group' ? 'group' : 'dm',
@@ -697,14 +721,15 @@ export function ChatModal({
                       callType: 'audio',
                     })
                   }
-                  title={activeChannel === 'group' ? 'Start Group Voice Call' : `Voice Call ${activeChannel}`}
+                  title={activeChannel === 'group' ? 'Voice Call' : `Voice Call ${activeChannel}`}
+                  aria-label="Voice Call"
                 >
-                  <Phone size={15} /> <span className="chat-call-label">{activeChannel === 'group' ? 'Voice' : 'Voice Call'}</span>
+                  <Phone size={15} />
                 </button>
                 <button
                   type="button"
                   className="btn btn-sm"
-                  style={{ background: 'rgba(99, 102, 241, 0.16)', borderColor: 'rgba(99, 102, 241, 0.45)', color: '#a5b4fc' }}
+                  style={{ padding: '6px 9px', background: 'rgba(99, 102, 241, 0.14)', borderColor: 'rgba(99, 102, 241, 0.42)', color: '#a5b4fc' }}
                   onClick={() =>
                     onStartCall({
                       mode: activeChannel === 'group' ? 'group' : 'dm',
@@ -712,13 +737,139 @@ export function ChatModal({
                       callType: 'video',
                     })
                   }
-                  title={activeChannel === 'group' ? 'Start Group Video Call' : `Video Call ${activeChannel}`}
+                  title={activeChannel === 'group' ? 'Video Call' : `Video Call ${activeChannel}`}
+                  aria-label="Video Call"
                 >
-                  <Video size={15} /> <span className="chat-call-label">{activeChannel === 'group' ? 'Video' : 'Video Call'}</span>
+                  <Video size={15} />
                 </button>
+                <span style={{ width: 1, height: 18, background: 'var(--border-strong)', margin: '0 2px' }} />
               </>
             )}
-            <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close chat">
+
+            <button
+              type="button"
+              className={`btn btn-sm ${showHeaderSearch ? 'btn-primary' : ''}`}
+              style={{ padding: '6px 9px' }}
+              onClick={() => {
+                setShowHeaderSearch((v) => !v);
+                setShowHeaderMenu(false);
+                setSearchMatchIdx(0);
+              }}
+              title="Search messages"
+              aria-label="Search messages"
+            >
+              <Search size={15} />
+            </button>
+
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className={`btn btn-sm ${showHeaderMenu ? 'btn-primary' : ''}`}
+                style={{ padding: '6px 8px' }}
+                onClick={() => setShowHeaderMenu((v) => !v)}
+                title="More options"
+                aria-label="More options"
+              >
+                <MoreVertical size={15} />
+              </button>
+
+              {showHeaderMenu && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: 'calc(100% + 6px)',
+                    minWidth: 195,
+                    background: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-strong)',
+                    borderRadius: 12,
+                    padding: 6,
+                    boxShadow: '0 14px 36px rgba(0,0,0,0.45)',
+                    zIndex: 60,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 2,
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="nav-item"
+                    style={{ fontSize: '0.82rem', padding: '7px 10px' }}
+                    onClick={() => {
+                      setShowChatInfoPanel((v) => !v);
+                      setShowHeaderMenu(false);
+                    }}
+                  >
+                    <span className="nav-item-left" style={{ gap: 8 }}>
+                      <Info size={14} />
+                      <span>{activeChannel === 'group' || activePrivateGroup ? 'Group info' : 'Contact info'}</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="nav-item"
+                    style={{ fontSize: '0.82rem', padding: '7px 10px' }}
+                    onClick={() => {
+                      setShowHeaderSearch(true);
+                      setShowHeaderMenu(false);
+                    }}
+                  >
+                    <span className="nav-item-left" style={{ gap: 8 }}>
+                      <Search size={14} />
+                      <span>Search messages</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="nav-item"
+                    style={{ fontSize: '0.82rem', padding: '7px 10px' }}
+                    onClick={() => {
+                      setShowStarredOnly((v) => !v);
+                      setShowHeaderMenu(false);
+                    }}
+                  >
+                    <span className="nav-item-left" style={{ gap: 8 }}>
+                      <Star size={14} color={showStarredOnly ? '#fbbf24' : undefined} />
+                      <span>{showStarredOnly ? 'Show all messages' : 'Starred messages'}</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="nav-item"
+                    style={{ fontSize: '0.82rem', padding: '7px 10px' }}
+                    onClick={() => {
+                      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+                      setShowHeaderMenu(false);
+                    }}
+                  >
+                    <span className="nav-item-left" style={{ gap: 8 }}>
+                      <ChevronDown size={14} />
+                      <span>Jump to latest</span>
+                    </span>
+                  </button>
+                  {activePrivateGroup &&
+                    (myRole === 'admin' || activePrivateGroup.created_by.toLowerCase() === auth.memberName.toLowerCase()) && (
+                      <button
+                        type="button"
+                        className="nav-item"
+                        style={{ fontSize: '0.82rem', padding: '7px 10px', color: '#f87171' }}
+                        onClick={() => {
+                          setShowHeaderMenu(false);
+                          handleDeletePrivateGroup(activePrivateGroup.id);
+                        }}
+                      >
+                        <span className="nav-item-left" style={{ gap: 8 }}>
+                          <Trash2 size={14} />
+                          <span>Delete private group</span>
+                        </span>
+                      </button>
+                    )}
+                </div>
+              )}
+            </div>
+
+            <button type="button" className="btn btn-sm" style={{ padding: '6px 8px' }} onClick={onClose} aria-label="Close chat" title="Close chat">
               <X size={16} />
             </button>
           </div>
@@ -946,8 +1097,145 @@ export function ChatModal({
             style={{ display: 'flex', flexDirection: 'column', minHeight: 0, position: 'relative' }}
             onClick={() => {
               if (menuMsgId) setMenuMsgId(null);
+              if (showHeaderMenu) setShowHeaderMenu(false);
             }}
           >
+            {/* WhatsApp-style Search Bar */}
+            {showHeaderSearch && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '6px 10px',
+                  marginBottom: 8,
+                  borderRadius: 10,
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-strong)',
+                }}
+              >
+                <Search size={14} color="var(--text-muted)" />
+                <input
+                  className="input"
+                  style={{ flex: 1, fontSize: '0.82rem', padding: '4px 8px' }}
+                  placeholder="Search in conversation..."
+                  value={headerSearchQuery}
+                  autoFocus
+                  onChange={(e) => {
+                    setHeaderSearchQuery(e.target.value);
+                    setSearchMatchIdx(0);
+                  }}
+                />
+                {headerSearchQuery.trim() && (
+                  <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                    {searchMatches.length === 0 ? '0 results' : `${(searchMatchIdx % searchMatches.length) + 1} / ${searchMatches.length}`}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ padding: '2px 5px' }}
+                  disabled={searchMatches.length === 0}
+                  onClick={() => {
+                    const nextIdx = (searchMatchIdx - 1 + searchMatches.length) % searchMatches.length;
+                    setSearchMatchIdx(nextIdx);
+                    jumpToMessage(searchMatches[nextIdx]);
+                  }}
+                  title="Previous match"
+                >
+                  <ChevronUp size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ padding: '2px 5px' }}
+                  disabled={searchMatches.length === 0}
+                  onClick={() => {
+                    const nextIdx = (searchMatchIdx + 1) % searchMatches.length;
+                    setSearchMatchIdx(nextIdx);
+                    jumpToMessage(searchMatches[nextIdx]);
+                  }}
+                  title="Next match"
+                >
+                  <ChevronDown size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ padding: '2px 6px' }}
+                  onClick={() => {
+                    setShowHeaderSearch(false);
+                    setHeaderSearchQuery('');
+                  }}
+                  title="Close search"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+
+            {/* Starred Filter Banner */}
+            {showStarredOnly && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '6px 10px',
+                  marginBottom: 8,
+                  borderRadius: 9,
+                  background: 'rgba(251, 191, 36, 0.12)',
+                  border: '1px solid rgba(251, 191, 36, 0.4)',
+                  fontSize: '0.78rem',
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: '#fbbf24', fontWeight: 600 }}>
+                  <Star size={13} fill="#fbbf24" /> Showing Starred Messages ({displayedMessages.length})
+                </span>
+                <button type="button" className="btn btn-sm" style={{ padding: '2px 8px', fontSize: '0.72rem' }} onClick={() => setShowStarredOnly(false)}>
+                  Show All
+                </button>
+              </div>
+            )}
+
+            {/* Group / Contact Info Panel */}
+            {showChatInfoPanel && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  marginBottom: 8,
+                  borderRadius: 10,
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-strong)',
+                  fontSize: '0.8rem',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Info size={14} color="var(--accent)" />
+                    {activeChannel === 'group'
+                      ? `Group Chat (${members.length} members)`
+                      : activePrivateGroup
+                        ? `${activePrivateGroup.name} · Private Group`
+                        : `Direct Chat · ${activeChannel}`}
+                  </strong>
+                  <button type="button" className="btn btn-sm" style={{ padding: '2px 6px' }} onClick={() => setShowChatInfoPanel(false)}>
+                    <X size={13} />
+                  </button>
+                </div>
+                <div style={{ color: 'var(--text-muted)', fontSize: '0.76rem', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {activePrivateGroup
+                    ? activePrivateGroup.members.map((m) => (
+                        <span key={m} className="count-pill">{m}</span>
+                      ))
+                    : activeChannel === 'group'
+                      ? members.map((m) => (
+                          <span key={m.member_name} className="count-pill">{m.member_name}</span>
+                        ))
+                      : <span>Only you and {activeChannel} can see these messages.</span>}
+                </div>
+              </div>
+            )}
             {/* Pinned Message Banner (supports multiple pinned messages + click to jump) */}
             {activePinned && (
               <div
@@ -1015,16 +1303,18 @@ export function ChatModal({
             )}
 
             <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10, paddingRight: 4 }}>
-              {visibleMessages.length === 0 && (
+              {displayedMessages.length === 0 && (
                 <div style={{ margin: 'auto', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.86rem' }}>
-                  {activeChannel === 'group'
-                    ? 'No group messages yet. Send a message, emoji, GIF, sticker, or voice note!'
-                    : activePrivateGroup
-                      ? `No messages in ${activePrivateGroup.name} yet. Only group members and Room Admin can see this.`
-                      : `Start a private conversation with ${activeChannel}. Only you two can see this.`}
+                  {showStarredOnly
+                    ? 'No starred messages in this conversation.'
+                    : activeChannel === 'group'
+                      ? 'No group messages yet. Send a message, emoji, GIF, sticker, or voice note!'
+                      : activePrivateGroup
+                        ? `No messages in ${activePrivateGroup.name} yet. Only group members and Room Admin can see this.`
+                        : `Start a private conversation with ${activeChannel}. Only you two can see this.`}
                 </div>
               )}
-              {visibleMessages.map((m) => {
+              {displayedMessages.map((m) => {
                 const isMe = m.sender.toLowerCase() === auth.memberName.toLowerCase();
                 const reactionsMap = parseReactions(m.reactions);
                 const reactionEntries = Object.entries(reactionsMap).filter(([, arr]) => arr.length > 0);
