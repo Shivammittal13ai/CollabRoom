@@ -59,10 +59,18 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
   useEffect(() => {
     let cancelled = false;
 
-    const maxRows = mode === 'full' ? 40 : 7;
-    const maxCols = mode === 'full' ? 10 : 4;
-    const maxCellLen = mode === 'full' ? 40 : 18;
+    const maxRows = mode === 'full' ? 60 : 7;
+    const maxCols = mode === 'full' ? 15 : 4;
+    const maxCellLen = mode === 'full' ? 48 : 18;
     const maxTextLen = mode === 'full' ? 8000 : 450;
+
+    const formatCell = (cell: unknown) => {
+      if (cell == null) return '';
+      if (cell instanceof Date) {
+        return cell.toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' });
+      }
+      return String(cell).slice(0, maxCellLen);
+    };
 
     if (isXlsx || isCsv) {
       fetch(url)
@@ -73,9 +81,7 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
             const rows = await readSheet(blob);
             if (!cancelled && rows.length > 0) {
               setSheetRows(
-                rows.slice(0, maxRows).map((r) =>
-                  r.slice(0, maxCols).map((cell) => (cell == null ? '' : String(cell).slice(0, maxCellLen)))
-                )
+                rows.slice(0, maxRows).map((r) => r.slice(0, maxCols).map(formatCell))
               );
             }
           } else {
@@ -144,10 +150,20 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
           </span>
           <span style={{ opacity: 0.85, fontWeight: 500 }}>Preview</span>
         </div>
-        <div style={{ padding: mode === 'full' ? 10 : 6, flex: 1, overflow: mode === 'full' ? 'auto' : 'hidden' }}>
+        <div
+          style={{
+            padding: mode === 'full' ? 8 : 6,
+            flex: 1,
+            minHeight: 0,
+            minWidth: 0,
+            overflowX: mode === 'full' ? 'auto' : 'hidden',
+            overflowY: mode === 'full' ? 'auto' : 'hidden',
+          }}
+        >
           <table
             style={{
-              width: '100%',
+              width: mode === 'full' ? 'max-content' : '100%',
+              minWidth: '100%',
               borderCollapse: 'collapse',
               fontSize: mode === 'full' ? '0.78rem' : '0.62rem',
               tableLayout: mode === 'full' ? 'auto' : 'fixed',
@@ -155,13 +171,19 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
           >
             <tbody>
               {sheetRows.map((row, rIdx) => (
-                <tr key={rIdx} style={{ background: rIdx === 0 ? '#dcfce7' : rIdx % 2 === 1 ? '#f8fafc' : '#fff' }}>
+                <tr
+                  key={rIdx}
+                  style={{
+                    background: rIdx === 0 ? '#dcfce7' : rIdx % 2 === 1 ? '#f8fafc' : '#fff',
+                    ...(mode === 'full' && rIdx === 0 ? { position: 'sticky', top: 0, zIndex: 1 } : {}),
+                  }}
+                >
                   {Array.from({ length: Math.max(3, row.length) }).map((_, cIdx) => (
                     <td
                       key={cIdx}
                       style={{
                         border: '1px solid #cbd5e1',
-                        padding: mode === 'full' ? '5px 8px' : '2px 4px',
+                        padding: mode === 'full' ? '5px 10px' : '2px 4px',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',

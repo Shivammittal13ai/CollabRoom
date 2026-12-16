@@ -217,7 +217,7 @@ export function MediaEditorModal({
             </div>
           )}
 
-          <div>
+          <div style={{ minWidth: 0 }}>
             {item.kind === 'image' && (
               <ImageEditor
                 item={item}
@@ -239,8 +239,8 @@ export function MediaEditorModal({
               />
             )}
             {item.kind === 'file' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div className="canvas-wrap" style={{ height: 360, padding: 0, overflow: 'hidden' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+                <div className="canvas-wrap" style={{ display: 'block', height: 380, padding: 0, overflow: 'hidden' }}>
                   {item.mime_type === 'application/pdf' || item.original_name.toLowerCase().endsWith('.pdf') ? (
                     <iframe
                       src={cacheBustUrl}
@@ -268,7 +268,7 @@ export function MediaEditorModal({
             )}
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
             <form onSubmit={handleSaveMetadata} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div className="field" style={{ marginBottom: 0 }}>
                 <label htmlFor="edit-title">Name / Title</label>
