@@ -1249,7 +1249,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
               <button
                 type="button"
                 className="btn btn-sm"
-                disabled={filteredItems.filter((i) => i.kind !== 'file').length === 0}
+                disabled={filteredItems.filter((i) => i.kind === 'image' || i.kind === 'video').length === 0}
                 onClick={() => setShowSlideshow(true)}
               >
                 <Play size={14} /> Slideshow
