@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, Phone, PhoneIncoming, PhoneOff, Video, VideoOff, Volume2 } from 'lucide-react';
+import { Mic, MicOff, MonitorOff, MonitorUp, Phone, PhoneIncoming, PhoneOff, Video, VideoOff, Volume2 } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
 
@@ -57,10 +57,12 @@ export function VoiceCallOverlay({
   const [remoteStreams, setRemoteStreams] = useState<Array<{ peerName: string; stream: MediaStream }>>([]);
   const [muted, setMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
+  const [screenSharing, setScreenSharing] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [statusText, setStatusText] = useState('');
 
   const localStreamRef = useRef<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const remoteAudiosRef = useRef<Map<string, HTMLAudioElement>>(new Map());
@@ -133,6 +135,8 @@ export function VoiceCallOverlay({
 
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
     localStreamRef.current = null;
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current = null;
 
     setInCall(false);
     setIncoming(null);
@@ -141,6 +145,7 @@ export function VoiceCallOverlay({
     setSeconds(0);
     setMuted(false);
     setCamOff(false);
+    setScreenSharing(false);
     setCallType('audio');
     setStatusText('');
     callMetaRef.current = { mode: 'dm', label: '', callType: 'audio', accepted: false, seconds: 0 };
@@ -155,8 +160,13 @@ export function VoiceCallOverlay({
     const pc = new RTCPeerConnection(ICE_SERVERS);
     peersRef.current.set(key, pc);
 
+    const activeScreenTrack = screenStreamRef.current?.getVideoTracks()[0];
     for (const track of stream.getTracks()) {
-      pc.addTrack(track, stream);
+      if (track.kind === 'video' && activeScreenTrack) {
+        pc.addTrack(activeScreenTrack, screenStreamRef.current!);
+      } else {
+        pc.addTrack(track, stream);
+      }
     }
 
     pc.onicecandidate = (e) => {
@@ -453,6 +463,53 @@ export function VoiceCallOverlay({
     });
   }
 
+  async function replaceVideoTrackForPeers(newTrack: MediaStreamTrack | null) {
+    for (const pc of peersRef.current.values()) {
+      const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+      if (sender) {
+        await sender.replaceTrack(newTrack).catch(() => {});
+      }
+    }
+  }
+
+  async function stopScreenShare() {
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current = null;
+    setScreenSharing(false);
+    const camTrack = localStreamRef.current?.getVideoTracks()[0] || null;
+    await replaceVideoTrackForPeers(camTrack);
+    if (localVideoRef.current && localStreamRef.current) {
+      localVideoRef.current.srcObject = localStreamRef.current;
+    }
+  }
+
+  async function toggleScreenShare() {
+    if (screenSharing) {
+      await stopScreenShare();
+      return;
+    }
+    try {
+      const screenStream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: false,
+      });
+      const screenTrack = screenStream.getVideoTracks()[0];
+      if (!screenTrack) return;
+
+      screenStreamRef.current = screenStream;
+      setScreenSharing(true);
+      await replaceVideoTrackForPeers(screenTrack);
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = screenStream;
+      }
+      screenTrack.onended = () => {
+        stopScreenShare().catch(() => {});
+      };
+    } catch {
+      // User cancelled screen share picker or browser blocked display capture
+    }
+  }
+
   function hangUp() {
     const meta = callMetaRef.current;
     const wasConnected = meta.accepted || connectedPeers.length > 0;
@@ -619,7 +676,7 @@ export function VoiceCallOverlay({
                   objectFit: 'cover',
                   border: '1px solid rgba(255,255,255,0.35)',
                   background: '#111827',
-                  transform: 'scaleX(-1)',
+                  transform: screenSharing ? 'none' : 'scaleX(-1)',
                 }}
               />
             </div>
@@ -651,16 +708,33 @@ export function VoiceCallOverlay({
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn btn-sm" style={{ flex: 1 }} onClick={toggleMute}>
               {muted ? <MicOff size={15} color="#ef4444" /> : <Mic size={15} />}
               {muted ? 'Unmute' : 'Mute'}
             </button>
             {callType === 'video' && (
-              <button type="button" className="btn btn-sm" style={{ flex: 1 }} onClick={toggleCamera}>
-                {camOff ? <VideoOff size={15} color="#ef4444" /> : <Video size={15} />}
-                {camOff ? 'Cam On' : 'Cam Off'}
-              </button>
+              <>
+                <button type="button" className="btn btn-sm" style={{ flex: 1 }} onClick={toggleCamera}>
+                  {camOff ? <VideoOff size={15} color="#ef4444" /> : <Video size={15} />}
+                  {camOff ? 'Cam On' : 'Cam Off'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{
+                    flex: 1,
+                    ...(screenSharing
+                      ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent-text)' }
+                      : {}),
+                  }}
+                  onClick={toggleScreenShare}
+                  title={screenSharing ? 'Stop sharing screen' : 'Share your screen'}
+                >
+                  {screenSharing ? <MonitorOff size={15} color="#ef4444" /> : <MonitorUp size={15} />}
+                  {screenSharing ? 'Stop Share' : 'Share'}
+                </button>
+              </>
             )}
             <button
               type="button"
