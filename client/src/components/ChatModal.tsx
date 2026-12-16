@@ -573,20 +573,20 @@ export function ChatModal({
 
   return (
     <Modal open={open} onClose={onClose} labelledBy="chat-modal-title">
-      <div className="modal-shell" style={{ height: '86vh' }}>
-        <div className="modal-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <MessageCircle size={18} color="var(--accent)" />
-            <h1 id="chat-modal-title" style={{ margin: 0, fontSize: '1.05rem' }}>
+      <div className="modal-shell chat-modal-shell">
+        <div className="modal-header chat-modal-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <MessageCircle size={18} color="var(--accent)" style={{ flexShrink: 0 }} />
+            <h1 id="chat-modal-title" style={{ margin: 0, fontSize: '1.05rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {activeChannel === 'group' ? 'Group Chat' : `Private Chat with ${activeChannel}`}
             </h1>
             {activeChannel !== 'group' && (
-              <span className="count-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <span className="count-pill chat-private-badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                 <Lock size={11} /> Private
               </span>
             )}
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
             <button
               type="button"
               className="btn btn-sm"
@@ -600,7 +600,7 @@ export function ChatModal({
               }
               title={activeChannel === 'group' ? 'Start Group Voice Call' : `Voice Call ${activeChannel}`}
             >
-              <Phone size={15} /> {activeChannel === 'group' ? 'Voice' : 'Voice Call'}
+              <Phone size={15} /> <span className="chat-call-label">{activeChannel === 'group' ? 'Voice' : 'Voice Call'}</span>
             </button>
             <button
               type="button"
@@ -615,7 +615,7 @@ export function ChatModal({
               }
               title={activeChannel === 'group' ? 'Start Group Video Call' : `Video Call ${activeChannel}`}
             >
-              <Video size={15} /> {activeChannel === 'group' ? 'Video' : 'Video Call'}
+              <Video size={15} /> <span className="chat-call-label">{activeChannel === 'group' ? 'Video' : 'Video Call'}</span>
             </button>
             <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close chat">
               <X size={16} />
@@ -623,10 +623,10 @@ export function ChatModal({
           </div>
         </div>
 
-        <div className="modal-body" style={{ gridTemplateColumns: '210px 1fr', flex: 1, minHeight: 0 }}>
+        <div className="modal-body chat-modal-body">
           {/* Left: Channels & Private DMs */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, borderRight: '1px solid var(--border)', paddingRight: 12 }}>
-            <div>
+          <div className="chat-sidebar">
+            <div className="chat-sidebar-section">
               <div className="sidebar-section-title" style={{ paddingLeft: 4 }}>Room Channel</div>
               <button
                 type="button"
@@ -645,7 +645,7 @@ export function ChatModal({
               </button>
             </div>
 
-            <div>
+            <div className="chat-sidebar-section">
               <div className="sidebar-section-title" style={{ paddingLeft: 4 }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                   <Users size={12} /> Private DMs
@@ -1585,42 +1585,44 @@ export function ChatModal({
                 </div>
               </div>
             ) : (
-              <form onSubmit={handleSend} style={{ display: 'flex', gap: 6, marginTop: 10, alignItems: 'center' }}>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${pickerTab === 'emoji' ? 'btn-primary' : ''}`}
-                  onClick={() => togglePicker('emoji')}
-                  title="All Emojis"
-                >
-                  <Smile size={15} />
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${pickerTab === 'gif' ? 'btn-primary' : ''}`}
-                  onClick={() => togglePicker('gif')}
-                  title="GIFs"
-                >
-                  <Film size={15} />
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${pickerTab === 'sticker' ? 'btn-primary' : ''}`}
-                  onClick={() => togglePicker('sticker')}
-                  title="Stickers"
-                >
-                  <Sticker size={15} />
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${pickerTab === 'attach' ? 'btn-primary' : ''}`}
-                  onClick={() => togglePicker('attach')}
-                  title="Send Attachment"
-                >
-                  <Paperclip size={15} />
-                </button>
+              <form onSubmit={handleSend} className="chat-composer">
+                <div className="chat-composer-tools">
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${pickerTab === 'emoji' ? 'btn-primary' : ''}`}
+                    onClick={() => togglePicker('emoji')}
+                    title="All Emojis"
+                  >
+                    <Smile size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${pickerTab === 'gif' ? 'btn-primary' : ''}`}
+                    onClick={() => togglePicker('gif')}
+                    title="GIFs"
+                  >
+                    <Film size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${pickerTab === 'sticker' ? 'btn-primary' : ''}`}
+                    onClick={() => togglePicker('sticker')}
+                    title="Stickers"
+                  >
+                    <Sticker size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${pickerTab === 'attach' ? 'btn-primary' : ''}`}
+                    onClick={() => togglePicker('attach')}
+                    title="Send Attachment"
+                  >
+                    <Paperclip size={15} />
+                  </button>
+                </div>
                 <input
                   ref={inputRef}
-                  className="input"
+                  className="input chat-composer-input"
                   placeholder={
                     activeChannel === 'group'
                       ? 'Message room... (type @ to mention)'
@@ -1636,13 +1638,13 @@ export function ChatModal({
                   }}
                 />
                 {text.trim() ? (
-                  <button type="submit" className="btn btn-primary" disabled={sending} title="Send message">
+                  <button type="submit" className="btn btn-primary chat-composer-send" disabled={sending} title="Send message">
                     <Send size={15} />
                   </button>
                 ) : (
                   <button
                     type="button"
-                    className="btn btn-primary"
+                    className="btn btn-primary chat-composer-send"
                     disabled={sending}
                     onClick={startRecording}
                     title="Record voice message"

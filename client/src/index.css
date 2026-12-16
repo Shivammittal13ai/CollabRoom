@@ -749,3 +749,117 @@ dialog::backdrop {
     grid-template-columns: 1fr;
   }
 }
+
+/* Chat Modal Responsive Layout */
+.chat-modal-shell {
+  height: 86vh;
+}
+
+.chat-modal-body {
+  grid-template-columns: 210px 1fr;
+  flex: 1;
+  min-height: 0;
+}
+
+.chat-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-right: 1px solid var(--border);
+  padding-right: 12px;
+  overflow-y: auto;
+}
+
+.chat-composer {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+  align-items: center;
+}
+
+.chat-composer-tools {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.chat-composer-input {
+  min-width: 0;
+  flex: 1;
+}
+
+@media (max-width: 768px) {
+  .chat-modal-shell {
+    height: 92dvh;
+    max-height: 92dvh;
+  }
+  .chat-modal-header {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .chat-modal-header h1 {
+    font-size: 0.94rem !important;
+  }
+  .chat-modal-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .chat-sidebar {
+    flex-direction: row;
+    align-items: center;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    padding-right: 0;
+    padding-bottom: 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    gap: 6px;
+  }
+  .chat-sidebar-section {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .chat-sidebar-section .sidebar-section-title {
+    display: none;
+  }
+  .chat-sidebar .nav-list {
+    flex-direction: row;
+    gap: 6px;
+  }
+  .chat-sidebar .nav-item {
+    white-space: nowrap;
+    padding: 6px 10px;
+    font-size: 0.8rem;
+  }
+}
+
+@media (max-width: 520px) {
+  .chat-call-label {
+    display: none;
+  }
+  .chat-private-badge {
+    display: none !important;
+  }
+  .chat-composer {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .chat-composer-input {
+    order: -1;
+    flex: 1 1 calc(100% - 52px);
+  }
+  .chat-composer-send {
+    order: 0;
+  }
+  .chat-composer-tools {
+    order: 1;
+    width: 100%;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+}
