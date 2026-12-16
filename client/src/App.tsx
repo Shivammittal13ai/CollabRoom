@@ -64,17 +64,29 @@ export function App() {
       .checkRoomsExist(recentSessions.map((s) => ({ code: s.code, memberName: s.memberName })))
       .then(({ validSessions }) => {
         if (cancelled) return;
-        const validSet = new Set(
-          validSessions.map((v) => `${v.code.toUpperCase()}::${v.memberName.toLowerCase()}`)
+        const validMap = new Map(
+          validSessions.map((v) => [`${v.code.toUpperCase()}::${v.memberName.toLowerCase()}`, v])
         );
         setRecentSessions((prev) => {
-          const filtered = prev.filter((s) =>
-            validSet.has(`${s.code.toUpperCase()}::${s.memberName.toLowerCase()}`)
-          );
-          if (filtered.length !== prev.length) {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
+          let changed = false;
+          const next = prev
+            .map((s) => {
+              const match = validMap.get(`${s.code.toUpperCase()}::${s.memberName.toLowerCase()}`);
+              if (!match) {
+                changed = true;
+                return null;
+              }
+              if (match.name && match.name !== s.name) {
+                changed = true;
+                return { ...s, name: match.name };
+              }
+              return s;
+            })
+            .filter((s): s is SavedSession => Boolean(s));
+          if (changed) {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
           }
-          return filtered;
+          return next;
         });
       })
       .catch(() => {});
@@ -119,6 +131,32 @@ export function App() {
     handleLeave();
   }
 
+  function handleRoomMetaUpdated(code: string, newName: string) {
+    const upper = code.toUpperCase();
+    setActiveSession((prev) => {
+      if (!prev || prev.code.toUpperCase() !== upper || prev.name === newName) return prev;
+      const next = { ...prev, name: newName };
+      try {
+        sessionStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+    setRecentSessions((prev) => {
+      let changed = false;
+      const next = prev.map((s) => {
+        if (s.code.toUpperCase() === upper && s.name !== newName) {
+          changed = true;
+          return { ...s, name: newName };
+        }
+        return s;
+      });
+      if (changed) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      }
+      return next;
+    });
+  }
+
   if (activeSession) {
     return (
       <RoomWorkspace
@@ -127,6 +165,7 @@ export function App() {
         onChangeTheme={setTheme}
         onLeave={handleLeave}
         onRoomDeleted={handleRoomDeleted}
+        onRoomMetaUpdated={handleRoomMetaUpdated}
       />
     );
   }

@@ -68,7 +68,7 @@ export const api = {
   },
 
   checkRoomsExist(sessions: Array<{ code: string; memberName: string }>) {
-    return request<{ existingCodes: string[]; validSessions: Array<{ code: string; memberName: string }> }>(
+    return request<{ existingCodes: string[]; validSessions: Array<{ code: string; memberName: string; name?: string }> }>(
       '/api/rooms/check',
       {
         method: 'POST',

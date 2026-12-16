@@ -280,7 +280,7 @@ app.post('/api/rooms/check', async (req, res) => {
       const code = String(s?.code || '').toUpperCase().trim();
       const memberName = String(s?.memberName || '').trim();
       if (!code || !memberName) continue;
-      const room = await db.get('SELECT code, created_by FROM rooms WHERE code = ?', code);
+      const room = await db.get('SELECT code, name, created_by FROM rooms WHERE code = ?', code);
       if (!room) continue;
       const isCreator = room.created_by.toLowerCase() === memberName.toLowerCase();
       const memberRow = isCreator
@@ -291,7 +291,7 @@ app.post('/api/rooms/check', async (req, res) => {
             memberName
           );
       if (memberRow) {
-        validSessions.push({ code, memberName });
+        validSessions.push({ code, memberName, name: room.name });
       }
     }
     return res.json({

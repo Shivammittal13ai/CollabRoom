@@ -89,6 +89,7 @@ interface RoomWorkspaceProps {
   onChangeTheme: (theme: ThemeId) => void;
   onLeave: () => void;
   onRoomDeleted: (code: string) => void;
+  onRoomMetaUpdated?: (code: string, name: string) => void;
 }
 
 function playToneSequence(freqs: number[], durationSec = 0.11, wave: OscillatorType = 'sine') {
@@ -125,7 +126,7 @@ function playLeaveSound() {
   playToneSequence([659.25, 523.25, 392.0], 0.13, 'triangle');
 }
 
-export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDeleted }: RoomWorkspaceProps) {
+export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDeleted, onRoomMetaUpdated }: RoomWorkspaceProps) {
   const auth: AuthContext = useMemo(
     () => ({ memberName: session.memberName, passcode: session.passcode }),
     [session.memberName, session.passcode]
@@ -351,6 +352,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       .then((data) => {
         if (!mounted) return;
         setRoom(data.room);
+        onRoomMetaUpdated?.(session.code, data.room.name);
         setMyRole(data.myRole);
         setRoomMembers(data.members);
         setFolders(data.folders);
@@ -491,6 +493,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
     };
     const onRoomUpdated = ({ name, avatarUrl }: { name: string; avatarUrl: string | null }) => {
       setRoom((prev) => (prev ? { ...prev, name, avatarUrl } : prev));
+      onRoomMetaUpdated?.(session.code, name);
       showToast(`Room updated: ${name}`);
     };
     const onEditRequestsUpdated = (list: RoomEditRequest[]) => {
