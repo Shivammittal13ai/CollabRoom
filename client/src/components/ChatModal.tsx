@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import EmojiPicker, { Theme as EmojiTheme, type EmojiClickData } from 'emoji-picker-react';
-import { Check, CheckCheck, Download, FileText, Film, FolderOpen, Hash, Image as ImageIcon, Lock, MessageCircle, Paperclip, Search, Send, Smile, Sticker, Users, X } from 'lucide-react';
+import { Check, CheckCheck, Download, FileText, Film, FolderOpen, Hash, Image as ImageIcon, Lock, MessageCircle, Mic, Paperclip, Search, Send, Smile, Sticker, Trash2, Users, X } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
 import type { ChatMessage, PresenceMember, RoomItem, RoomMember } from '../types';
@@ -145,6 +145,13 @@ export function ChatModal({
   const lastTypingEmitRef = useRef(0);
   const mediaInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
+
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<BlobPart[]>([]);
+  const recordTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordStreamRef = useRef<MediaStream | null>(null);
 
   const isLightTheme = document.documentElement.getAttribute('data-theme') === 'gallery';
 
@@ -339,6 +346,86 @@ export function ChatModal({
     }
   }
 
+  function formatRecTime(sec: number) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${s.toString().padStart(2, '0')}`;
+  }
+
+  async function startRecording() {
+    if (recording || sending) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordStreamRef.current = stream;
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/mp4';
+      const recorder = new MediaRecorder(stream, { mimeType });
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) audioChunksRef.current.push(e.data);
+      };
+      recorder.start();
+      setRecording(true);
+      setRecordSeconds(0);
+      setPickerTab('none');
+      recordTimerRef.current = setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      alert('Microphone permission is required to record a voice message.');
+    }
+  }
+
+  function cleanupRecording() {
+    if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+    recordTimerRef.current = null;
+    recordStreamRef.current?.getTracks().forEach((t) => t.stop());
+    recordStreamRef.current = null;
+    mediaRecorderRef.current = null;
+    setRecording(false);
+    setRecordSeconds(0);
+  }
+
+  function cancelRecording() {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.onstop = null;
+      mediaRecorderRef.current.stop();
+    }
+    audioChunksRef.current = [];
+    cleanupRecording();
+  }
+
+  function stopAndSendRecording() {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state === 'inactive') return;
+    const durationLabel = formatRecTime(recordSeconds);
+    const mime = recorder.mimeType || 'audio/webm';
+    const ext = mime.includes('mp4') ? 'm4a' : 'webm';
+
+    recorder.onstop = async () => {
+      const blob = new Blob(audioChunksRef.current, { type: mime });
+      audioChunksRef.current = [];
+      cleanupRecording();
+      if (blob.size < 200) return;
+
+      setSending(true);
+      try {
+        const file = new File([blob], `voice-${Date.now()}.${ext}`, { type: mime });
+        await api.sendAttachment(
+          roomCode,
+          file,
+          activeChannel === 'group' ? null : activeChannel,
+          auth,
+          { msgType: 'audio', caption: `Voice message (${durationLabel})` }
+        );
+      } finally {
+        setSending(false);
+      }
+    };
+    recorder.stop();
+  }
+
   return (
     <Modal open={open} onClose={onClose} labelledBy="chat-modal-title">
       <div className="modal-shell" style={{ height: '86vh' }}>
@@ -513,6 +600,19 @@ export function ChatModal({
                         playsInline
                         style={{ maxWidth: 260, maxHeight: 200, borderRadius: 8, display: 'block' }}
                       />
+                    ) : m.msg_type === 'audio' && m.media_url ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', opacity: 0.9 }}>
+                          <Mic size={14} />
+                          <span>{m.body || 'Voice message'}</span>
+                        </div>
+                        <audio
+                          controls
+                          src={m.media_url}
+                          preload="metadata"
+                          style={{ maxWidth: 250, height: 36 }}
+                        />
+                      </div>
                     ) : m.msg_type === 'file' && m.media_url ? (
                       <a
                         href={m.media_url}
@@ -742,53 +842,94 @@ export function ChatModal({
               }}
             />
 
-            <form onSubmit={handleSend} style={{ display: 'flex', gap: 6, marginTop: 10, alignItems: 'center' }}>
-              <button
-                type="button"
-                className={`btn btn-sm ${pickerTab === 'emoji' ? 'btn-primary' : ''}`}
-                onClick={() => togglePicker('emoji')}
-                title="All Emojis"
+            {recording ? (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  marginTop: 10,
+                  padding: '8px 12px',
+                  borderRadius: 12,
+                  background: 'rgba(239, 68, 68, 0.14)',
+                  border: '1px solid rgba(239, 68, 68, 0.45)',
+                }}
               >
-                <Smile size={15} />
-              </button>
-              <button
-                type="button"
-                className={`btn btn-sm ${pickerTab === 'gif' ? 'btn-primary' : ''}`}
-                onClick={() => togglePicker('gif')}
-                title="GIFs"
-              >
-                <Film size={15} />
-              </button>
-              <button
-                type="button"
-                className={`btn btn-sm ${pickerTab === 'sticker' ? 'btn-primary' : ''}`}
-                onClick={() => togglePicker('sticker')}
-                title="Stickers"
-              >
-                <Sticker size={15} />
-              </button>
-              <button
-                type="button"
-                className={`btn btn-sm ${pickerTab === 'attach' ? 'btn-primary' : ''}`}
-                onClick={() => togglePicker('attach')}
-                title="Send Attachment"
-              >
-                <Paperclip size={15} />
-              </button>
-              <input
-                className="input"
-                placeholder={
-                  activeChannel === 'group'
-                    ? 'Message everyone in the room...'
-                    : `Private message to ${activeChannel}...`
-                }
-                value={text}
-                onChange={(e) => handleInputChange(e.target.value)}
-              />
-              <button type="submit" className="btn btn-primary" disabled={sending || !text.trim()}>
-                <Send size={15} />
-              </button>
-            </form>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.88rem', fontWeight: 600 }}>
+                  <span className="online-dot" style={{ background: '#ef4444' }} />
+                  Recording voice... {formatRecTime(recordSeconds)}
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="btn btn-sm btn-danger" onClick={cancelRecording} title="Cancel recording">
+                    <Trash2 size={14} /> Cancel
+                  </button>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={stopAndSendRecording} title="Send voice message">
+                    <Send size={14} /> Send
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleSend} style={{ display: 'flex', gap: 6, marginTop: 10, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${pickerTab === 'emoji' ? 'btn-primary' : ''}`}
+                  onClick={() => togglePicker('emoji')}
+                  title="All Emojis"
+                >
+                  <Smile size={15} />
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${pickerTab === 'gif' ? 'btn-primary' : ''}`}
+                  onClick={() => togglePicker('gif')}
+                  title="GIFs"
+                >
+                  <Film size={15} />
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${pickerTab === 'sticker' ? 'btn-primary' : ''}`}
+                  onClick={() => togglePicker('sticker')}
+                  title="Stickers"
+                >
+                  <Sticker size={15} />
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${pickerTab === 'attach' ? 'btn-primary' : ''}`}
+                  onClick={() => togglePicker('attach')}
+                  title="Send Attachment"
+                >
+                  <Paperclip size={15} />
+                </button>
+                <input
+                  className="input"
+                  placeholder={
+                    activeChannel === 'group'
+                      ? 'Message everyone in the room...'
+                      : `Private message to ${activeChannel}...`
+                  }
+                  value={text}
+                  onChange={(e) => handleInputChange(e.target.value)}
+                />
+                {text.trim() ? (
+                  <button type="submit" className="btn btn-primary" disabled={sending} title="Send message">
+                    <Send size={15} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={sending}
+                    onClick={startRecording}
+                    title="Record voice message"
+                  >
+                    <Mic size={15} />
+                  </button>
+                )}
+              </form>
+            )}
           </div>
         </div>
       </div>

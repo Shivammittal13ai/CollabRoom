@@ -1052,7 +1052,7 @@ app.get('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
 
 app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
   const { body, recipient, sender, msgType = 'text', mediaUrl = null } = req.body || {};
-  const validType = ['text', 'gif', 'sticker', 'image', 'video', 'file'].includes(msgType) ? msgType : 'text';
+  const validType = ['text', 'gif', 'sticker', 'image', 'video', 'file', 'audio'].includes(msgType) ? msgType : 'text';
   if (validType === 'text' && !body?.trim()) {
     return res.status(400).json({ error: 'Message cannot be empty.' });
   }
@@ -1119,7 +1119,8 @@ app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single
   if (!req.file) return res.status(400).json({ error: 'Attachment file is required.' });
   const cleanSender = (req.body.sender || req.memberName || 'Member').trim();
   const cleanRecipient = req.body.recipient?.trim() ? req.body.recipient.trim() : null;
-  const kind = classifyMime(req.file.mimetype, req.file.originalname);
+  const isAudio = req.body.msgType === 'audio' || (req.file.mimetype || '').startsWith('audio/');
+  const kind = isAudio ? 'audio' : classifyMime(req.file.mimetype, req.file.originalname);
   const relPath = `${req.room.code}/${req.file.filename}`;
   const stored = await uploadToCloudIfEnabled(req.room.storage_mode, req.file.path, relPath, req.file.mimetype);
   const mediaUrl =
@@ -1148,7 +1149,7 @@ app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single
     recipient: cleanRecipient,
     msg_type: kind,
     media_url: mediaUrl,
-    body: req.file.originalname,
+    body: req.body.caption?.trim() || req.file.originalname,
     delivered_to: JSON.stringify(deliveredList),
     read_by: '[]',
     created_at: Date.now(),

@@ -363,11 +363,19 @@ export const api = {
     );
   },
 
-  sendAttachment(code: string, file: File, recipient: string | null, auth: AuthContext) {
+  sendAttachment(
+    code: string,
+    file: File,
+    recipient: string | null,
+    auth: AuthContext,
+    options?: { msgType?: 'audio'; caption?: string }
+  ) {
     const formData = new FormData();
     formData.append('file', file);
     formData.append('sender', auth.memberName);
     if (recipient) formData.append('recipient', recipient);
+    if (options?.msgType) formData.append('msgType', options.msgType);
+    if (options?.caption) formData.append('caption', options.caption);
     return request<ChatMessage>(
       `/api/rooms/${encodeURIComponent(code)}/messages/attachment`,
       { method: 'POST', body: formData },
