@@ -125,6 +125,8 @@ export interface ChatMessage {
   msg_type?: 'text' | 'gif' | 'sticker';
   media_url?: string | null;
   body: string;
+  delivered_to?: string | string[];
+  read_by?: string | string[];
   created_at: number;
 }
 

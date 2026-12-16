@@ -1043,6 +1043,22 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
 
   const cleanSender = (sender || req.memberName || 'Member').trim();
   const cleanRecipient = recipient?.trim() ? recipient.trim() : null;
+
+  // Determine which recipients are currently online for immediate double-tick delivery
+  const deliveredList = [];
+  const onlineMap = roomMembers.get(req.room.code);
+  if (onlineMap) {
+    const seen = new Set();
+    for (const m of onlineMap.values()) {
+      const lower = m.name.toLowerCase();
+      if (lower === cleanSender.toLowerCase() || seen.has(lower)) continue;
+      if (!cleanRecipient || lower === cleanRecipient.toLowerCase()) {
+        seen.add(lower);
+        deliveredList.push(m.name);
+      }
+    }
+  }
+
   const msg = {
     id: crypto.randomUUID(),
     room_code: req.room.code,
@@ -1051,11 +1067,13 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     msg_type: validType,
     media_url: mediaUrl ? String(mediaUrl) : null,
     body: body ? String(body).trim() : '',
+    delivered_to: JSON.stringify(deliveredList),
+    read_by: '[]',
     created_at: Date.now(),
   };
 
   await db.run(
-    'INSERT INTO messages (id, room_code, sender, recipient, msg_type, media_url, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO messages (id, room_code, sender, recipient, msg_type, media_url, body, delivered_to, read_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     msg.id,
     msg.room_code,
     msg.sender,
@@ -1063,6 +1081,8 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     msg.msg_type,
     msg.media_url,
     msg.body,
+    msg.delivered_to,
+    msg.read_by,
     msg.created_at
   );
 
@@ -1166,6 +1186,36 @@ function broadcastPresence(roomCode) {
   io.to(roomCode).emit('room:presence', membersMap ? Array.from(membersMap.values()) : []);
 }
 
+function parseListField(val) {
+  if (Array.isArray(val)) return val;
+  try { return JSON.parse(val || '[]'); } catch { return []; }
+}
+
+async function markMessagesDelivered(roomCode, memberName) {
+  try {
+    const rows = await db.all(
+      `SELECT id, sender, recipient, delivered_to, read_by FROM messages
+       WHERE room_code = ? AND lower(sender) != lower(?)
+         AND (recipient IS NULL OR lower(recipient) = lower(?))`,
+      roomCode,
+      memberName,
+      memberName
+    );
+    const updated = [];
+    for (const row of rows) {
+      const deliv = parseListField(row.delivered_to);
+      if (!deliv.some((n) => n.toLowerCase() === memberName.toLowerCase())) {
+        const nextDeliv = [...deliv, memberName];
+        await db.run('UPDATE messages SET delivered_to = ? WHERE id = ?', JSON.stringify(nextDeliv), row.id);
+        updated.push({ id: row.id, delivered_to: nextDeliv, read_by: parseListField(row.read_by) });
+      }
+    }
+    if (updated.length > 0) {
+      io.to(roomCode).emit('chat:receipts_updated', updated);
+    }
+  } catch {}
+}
+
 io.on('connection', (socket) => {
   socket.on('room:join', ({ roomCode, memberName }) => {
     const code = (roomCode || '').toUpperCase().trim();
@@ -1188,10 +1238,62 @@ io.on('connection', (socket) => {
     if (!roomMembers.has(code)) roomMembers.set(code, new Map());
     roomMembers.get(code).set(socket.id, { id: socket.id, name: cleanName, joinedAt: Date.now() });
     broadcastPresence(code);
+    markMessagesDelivered(code, cleanName);
 
     if (!wasOnline && !pendingTimer) {
       socket.to(code).emit('room:member_event', { type: 'joined', memberName: cleanName, timestamp: Date.now() });
     }
+  });
+
+  socket.on('chat:mark_read', async ({ roomCode, reader, channel }) => {
+    try {
+      const code = (roomCode || '').toUpperCase().trim();
+      const cleanReader = (reader || '').trim();
+      if (!code || !cleanReader) return;
+
+      const isGroup = !channel || channel === 'group';
+      const rows = isGroup
+        ? await db.all(
+            `SELECT id, delivered_to, read_by FROM messages
+             WHERE room_code = ? AND recipient IS NULL AND lower(sender) != lower(?)`,
+            code,
+            cleanReader
+          )
+        : await db.all(
+            `SELECT id, delivered_to, read_by FROM messages
+             WHERE room_code = ? AND lower(sender) = lower(?) AND lower(recipient) = lower(?)`,
+            code,
+            channel,
+            cleanReader
+          );
+
+      const updated = [];
+      for (const row of rows) {
+        const deliv = parseListField(row.delivered_to);
+        const reads = parseListField(row.read_by);
+        let changed = false;
+        if (!deliv.some((n) => n.toLowerCase() === cleanReader.toLowerCase())) {
+          deliv.push(cleanReader);
+          changed = true;
+        }
+        if (!reads.some((n) => n.toLowerCase() === cleanReader.toLowerCase())) {
+          reads.push(cleanReader);
+          changed = true;
+        }
+        if (changed) {
+          await db.run(
+            'UPDATE messages SET delivered_to = ?, read_by = ? WHERE id = ?',
+            JSON.stringify(deliv),
+            JSON.stringify(reads),
+            row.id
+          );
+          updated.push({ id: row.id, delivered_to: deliv, read_by: reads });
+        }
+      }
+      if (updated.length > 0) {
+        io.to(code).emit('chat:receipts_updated', updated);
+      }
+    } catch {}
   });
 
   socket.on('room:leave', ({ roomCode, memberName }) => {

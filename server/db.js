@@ -120,6 +120,8 @@ const SCHEMA_SQL = `
     msg_type TEXT NOT NULL DEFAULT 'text',
     media_url TEXT,
     body TEXT NOT NULL DEFAULT '',
+    delivered_to TEXT NOT NULL DEFAULT '[]',
+    read_by TEXT NOT NULL DEFAULT '[]',
     created_at BIGINT NOT NULL
   );
 
@@ -142,6 +144,8 @@ export async function initDb() {
     await pgPool.query(SCHEMA_SQL);
     await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS msg_type TEXT NOT NULL DEFAULT 'text'`);
     await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_url TEXT`);
+    await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS delivered_to TEXT NOT NULL DEFAULT '[]'`);
+    await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS read_by TEXT NOT NULL DEFAULT '[]'`);
     console.log('Connected to PostgreSQL database');
   } else {
     const dataDir = path.join(__dirname, 'data');
@@ -165,6 +169,8 @@ export async function initDb() {
     safeAlter(`ALTER TABLE items ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'`);
     safeAlter(`ALTER TABLE messages ADD COLUMN msg_type TEXT NOT NULL DEFAULT 'text'`);
     safeAlter(`ALTER TABLE messages ADD COLUMN media_url TEXT`);
+    safeAlter(`ALTER TABLE messages ADD COLUMN delivered_to TEXT NOT NULL DEFAULT '[]'`);
+    safeAlter(`ALTER TABLE messages ADD COLUMN read_by TEXT NOT NULL DEFAULT '[]'`);
     console.log('Connected to local SQLite database');
   }
 }

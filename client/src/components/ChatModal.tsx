@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import EmojiPicker, { Theme as EmojiTheme, type EmojiClickData } from 'emoji-picker-react';
-import { Film, Hash, Lock, MessageCircle, Search, Send, Smile, Sticker, Users, X } from 'lucide-react';
+import { Check, CheckCheck, Film, Hash, Lock, MessageCircle, Search, Send, Smile, Sticker, Users, X } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
 import type { ChatMessage, PresenceMember, RoomMember } from '../types';
@@ -87,6 +87,38 @@ const STICKER_PACKS: Array<{ name: string; icon: string; items: StickerItem[] }>
 
 const GIF_QUICK_TAGS = ['Trending', 'Hello', 'Laugh', 'Love', 'Party', 'Yes', 'Wow', 'Thanks'];
 
+function parseReceiptList(val?: string | string[]): string[] {
+  if (Array.isArray(val)) return val;
+  try { return JSON.parse(val || '[]'); } catch { return []; }
+}
+
+function MessageTicks({ message, myName, lightBg = false }: { message: ChatMessage; myName: string; lightBg?: boolean }) {
+  const me = myName.toLowerCase();
+  const readBy = parseReceiptList(message.read_by).filter((n) => n.toLowerCase() !== me);
+  const deliveredTo = parseReceiptList(message.delivered_to).filter((n) => n.toLowerCase() !== me);
+  const baseColor = lightBg ? 'var(--text-muted)' : 'rgba(255,255,255,0.78)';
+
+  if (readBy.length > 0) {
+    return (
+      <span title={`Seen by ${readBy.join(', ')}`} style={{ display: 'inline-flex', verticalAlign: 'middle' }}>
+        <CheckCheck size={14} color="#38bdf8" strokeWidth={2.4} />
+      </span>
+    );
+  }
+  if (deliveredTo.length > 0) {
+    return (
+      <span title={`Delivered to ${deliveredTo.join(', ')}`} style={{ display: 'inline-flex', verticalAlign: 'middle' }}>
+        <CheckCheck size={14} color={baseColor} />
+      </span>
+    );
+  }
+  return (
+    <span title="Sent" style={{ display: 'inline-flex', verticalAlign: 'middle' }}>
+      <Check size={14} color={baseColor} />
+    </span>
+  );
+}
+
 export function ChatModal({
   open,
   onClose,
@@ -149,8 +181,20 @@ export function ChatModal({
   useEffect(() => {
     if (open) {
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      const hasUnread = visibleMessages.some((m) => {
+        if (m.sender.toLowerCase() === auth.memberName.toLowerCase()) return false;
+        const reads = parseReceiptList(m.read_by);
+        return !reads.some((n) => n.toLowerCase() === auth.memberName.toLowerCase());
+      });
+      if (hasUnread) {
+        getSocket().emit('chat:mark_read', {
+          roomCode,
+          reader: auth.memberName,
+          channel: activeChannel,
+        });
+      }
     }
-  }, [open, visibleMessages.length, activeChannel]);
+  }, [open, visibleMessages, activeChannel, roomCode, auth.memberName]);
 
   useEffect(() => {
     if (pickerTab === 'gif') {
@@ -388,8 +432,9 @@ export function ChatModal({
                           {parsedSticker.label}
                         </div>
                       </div>
-                      <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: 3 }}>
-                        {new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: 3, display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <span>{new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                        {isMe && <MessageTicks message={m} myName={auth.memberName} lightBg />}
                       </div>
                     </div>
                   );
@@ -423,8 +468,9 @@ export function ChatModal({
                     ) : (
                       <div style={{ wordBreak: 'break-word' }}>{m.body}</div>
                     )}
-                    <div style={{ fontSize: '0.68rem', opacity: 0.72, marginTop: 3, textAlign: 'right', padding: m.msg_type === 'gif' ? '0 4px' : 0 }}>
-                      {new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    <div style={{ fontSize: '0.68rem', opacity: 0.85, marginTop: 3, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4, padding: m.msg_type === 'gif' ? '0 4px' : 0 }}>
+                      <span>{new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                      {isMe && <MessageTicks message={m} myName={auth.memberName} />}
                     </div>
                   </div>
                 );

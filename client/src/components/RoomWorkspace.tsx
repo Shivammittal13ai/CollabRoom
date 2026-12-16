@@ -310,6 +310,16 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
       }
     };
 
+    const onChatReceipts = (updates: Array<{ id: string; delivered_to: string[]; read_by: string[] }>) => {
+      const map = new Map(updates.map((u) => [u.id, u]));
+      setMessages((prev) =>
+        prev.map((m) => {
+          const u = map.get(m.id);
+          return u ? { ...m, delivered_to: u.delivered_to, read_by: u.read_by } : m;
+        })
+      );
+    };
+
     socket.on('connect', joinRoom);
     socket.on('room:presence', onPresence);
     socket.on('room:member_event', onMemberEvent);
@@ -323,6 +333,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
     socket.on('comment:added', onCommentAdded);
     socket.on('activity:added', onActivityAdded);
     socket.on('chat:message', onChatMessage);
+    socket.on('chat:receipts_updated', onChatReceipts);
 
     return () => {
       mounted = false;
@@ -339,6 +350,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
       socket.off('comment:added', onCommentAdded);
       socket.off('activity:added', onActivityAdded);
       socket.off('chat:message', onChatMessage);
+      socket.off('chat:receipts_updated', onChatReceipts);
     };
   }, [session.code, session.memberName, auth, showToast]);
 
