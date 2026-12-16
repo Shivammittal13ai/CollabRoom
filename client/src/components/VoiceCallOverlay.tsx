@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, MonitorOff, MonitorUp, Phone, PhoneIncoming, PhoneOff, Video, VideoOff, Volume2 } from 'lucide-react';
+import { Eye, EyeOff, Mic, MicOff, MonitorOff, MonitorUp, Phone, PhoneIncoming, PhoneOff, Video, VideoOff, Volume2 } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
 
@@ -58,13 +58,16 @@ export function VoiceCallOverlay({
   const [muted, setMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
+  const [screenAllowedPeers, setScreenAllowedPeers] = useState<string[]>([]);
   const [seconds, setSeconds] = useState(0);
   const [statusText, setStatusText] = useState('');
 
   const localStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
+  const screenAllowedPeersRef = useRef<Set<string>>(new Set());
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const videoSendersRef = useRef<Map<string, RTCRtpSender>>(new Map());
   const remoteAudiosRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const ringTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -126,6 +129,8 @@ export function VoiceCallOverlay({
       pc.close();
     }
     peersRef.current.clear();
+    videoSendersRef.current.clear();
+    screenAllowedPeersRef.current.clear();
 
     for (const audio of remoteAudiosRef.current.values()) {
       audio.srcObject = null;
@@ -146,6 +151,7 @@ export function VoiceCallOverlay({
     setMuted(false);
     setCamOff(false);
     setScreenSharing(false);
+    setScreenAllowedPeers([]);
     setCallType('audio');
     setStatusText('');
     callMetaRef.current = { mode: 'dm', label: '', callType: 'audio', accepted: false, seconds: 0 };
@@ -161,9 +167,14 @@ export function VoiceCallOverlay({
     peersRef.current.set(key, pc);
 
     const activeScreenTrack = screenStreamRef.current?.getVideoTracks()[0];
+    const allowScreenForPeer = Boolean(activeScreenTrack && screenAllowedPeersRef.current.has(key));
     for (const track of stream.getTracks()) {
-      if (track.kind === 'video' && activeScreenTrack) {
-        pc.addTrack(activeScreenTrack, screenStreamRef.current!);
+      if (track.kind === 'video') {
+        const sender =
+          allowScreenForPeer && activeScreenTrack
+            ? pc.addTrack(activeScreenTrack, screenStreamRef.current!)
+            : pc.addTrack(track, stream);
+        videoSendersRef.current.set(key, sender);
       } else {
         pc.addTrack(track, stream);
       }
@@ -463,21 +474,27 @@ export function VoiceCallOverlay({
     });
   }
 
-  async function replaceVideoTrackForPeers(newTrack: MediaStreamTrack | null) {
-    for (const pc of peersRef.current.values()) {
-      const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
-      if (sender) {
-        await sender.replaceTrack(newTrack).catch(() => {});
-      }
+  async function syncVideoTracksForPeers() {
+    const screenTrack = screenStreamRef.current?.getVideoTracks()[0] || null;
+    const camTrack = localStreamRef.current?.getVideoTracks()[0] || null;
+
+    for (const [key, pc] of peersRef.current.entries()) {
+      const sender =
+        videoSendersRef.current.get(key) ||
+        pc.getSenders().find((s) => s.track?.kind === 'video');
+      if (!sender) continue;
+      const shouldSendScreen = Boolean(screenTrack && screenAllowedPeersRef.current.has(key));
+      await sender.replaceTrack(shouldSendScreen ? screenTrack : camTrack).catch(() => {});
     }
   }
 
   async function stopScreenShare() {
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
     screenStreamRef.current = null;
+    screenAllowedPeersRef.current.clear();
+    setScreenAllowedPeers([]);
     setScreenSharing(false);
-    const camTrack = localStreamRef.current?.getVideoTracks()[0] || null;
-    await replaceVideoTrackForPeers(camTrack);
+    await syncVideoTracksForPeers();
     if (localVideoRef.current && localStreamRef.current) {
       localVideoRef.current.srcObject = localStreamRef.current;
     }
@@ -497,8 +514,11 @@ export function VoiceCallOverlay({
       if (!screenTrack) return;
 
       screenStreamRef.current = screenStream;
+      const initialAllowed = connectedPeers.map((p) => p.toLowerCase());
+      screenAllowedPeersRef.current = new Set(initialAllowed);
+      setScreenAllowedPeers(initialAllowed);
       setScreenSharing(true);
-      await replaceVideoTrackForPeers(screenTrack);
+      await syncVideoTracksForPeers();
       if (localVideoRef.current) {
         localVideoRef.current.srcObject = screenStream;
       }
@@ -508,6 +528,23 @@ export function VoiceCallOverlay({
     } catch {
       // User cancelled screen share picker or browser blocked display capture
     }
+  }
+
+  async function togglePeerScreenVisibility(peerName: string) {
+    const key = peerName.toLowerCase();
+    const next = new Set(screenAllowedPeersRef.current);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    screenAllowedPeersRef.current = next;
+    setScreenAllowedPeers(Array.from(next));
+    await syncVideoTracksForPeers();
+  }
+
+  async function setAllScreenVisibility(allowAll: boolean) {
+    const next = allowAll ? new Set(connectedPeers.map((p) => p.toLowerCase())) : new Set<string>();
+    screenAllowedPeersRef.current = next;
+    setScreenAllowedPeers(Array.from(next));
+    await syncVideoTracksForPeers();
   }
 
   function hangUp() {
@@ -707,6 +744,70 @@ export function VoiceCallOverlay({
               </div>
             </div>
           </div>
+
+          {callType === 'video' && screenSharing && connectedPeers.length > 0 && (
+            <div
+              style={{
+                padding: '8px 10px',
+                borderRadius: 10,
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.74rem' }}>
+                <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>Screen visible to:</span>
+                {connectedPeers.length > 1 && (
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ padding: '1px 6px', fontSize: '0.7rem' }}
+                      onClick={() => setAllScreenVisibility(true)}
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ padding: '1px 6px', fontSize: '0.7rem' }}
+                      onClick={() => setAllScreenVisibility(false)}
+                    >
+                      None
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {connectedPeers.map((peer) => {
+                  const allowed = screenAllowedPeers.includes(peer.toLowerCase());
+                  return (
+                    <button
+                      key={peer}
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => togglePeerScreenVisibility(peer)}
+                      title={allowed ? `Hide screen from ${peer}` : `Show screen to ${peer}`}
+                      style={{
+                        padding: '3px 9px',
+                        fontSize: '0.74rem',
+                        borderRadius: 999,
+                        background: allowed ? 'rgba(34, 197, 94, 0.16)' : 'var(--bg-elevated)',
+                        borderColor: allowed ? 'rgba(34, 197, 94, 0.45)' : 'var(--border)',
+                        color: allowed ? '#22c55e' : 'var(--text-muted)',
+                        textDecoration: allowed ? 'none' : 'line-through',
+                      }}
+                    >
+                      {allowed ? <Eye size={12} /> : <EyeOff size={12} />}
+                      {peer}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn btn-sm" style={{ flex: 1 }} onClick={toggleMute}>
