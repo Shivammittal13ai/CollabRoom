@@ -20,6 +20,7 @@ export function SlideshowModal({ open, items, onClose }: SlideshowModalProps) {
   const [intervalSec, setIntervalSec] = useState<3 | 5 | 8>(5);
   const [shuffled, setShuffled] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [brokenThumbs, setBrokenThumbs] = useState<Set<string>>(() => new Set());
   const shellRef = useRef<HTMLDivElement | null>(null);
 
   const mediaItems = useMemo(() => {
@@ -249,12 +250,13 @@ export function SlideshowModal({ open, items, onClose }: SlideshowModalProps) {
           >
             {mediaItems.map((m, idx) => {
               const active = idx === safeIndex;
+              const useThumbImg = m.kind === 'image' || (Boolean(m.thumbUrl) && !brokenThumbs.has(m.id));
               const thumbSrc =
                 m.kind === 'image'
                   ? `${m.url}?v=${m.updated_at}`
                   : m.thumbUrl
                     ? `${m.thumbUrl}?v=${m.updated_at}`
-                    : null;
+                    : '';
               return (
                 <button
                   key={m.id}
@@ -262,6 +264,7 @@ export function SlideshowModal({ open, items, onClose }: SlideshowModalProps) {
                   onClick={() => setIndex(idx)}
                   title={m.title}
                   style={{
+                    position: 'relative',
                     width: 60,
                     height: 44,
                     padding: 0,
@@ -277,10 +280,45 @@ export function SlideshowModal({ open, items, onClose }: SlideshowModalProps) {
                     justifyContent: 'center',
                   }}
                 >
-                  {thumbSrc ? (
-                    <img src={thumbSrc} alt={m.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  {useThumbImg && thumbSrc ? (
+                    <img
+                      src={thumbSrc}
+                      alt={m.title}
+                      onError={() => {
+                        if (m.kind === 'video') {
+                          setBrokenThumbs((prev) => new Set(prev).add(m.id));
+                        }
+                      }}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  ) : m.kind === 'video' ? (
+                    <video
+                      src={`${m.url}?v=${m.updated_at}#t=0.5`}
+                      muted
+                      preload="metadata"
+                      playsInline
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
                   ) : (
                     <Film size={16} color="var(--text-muted)" />
+                  )}
+                  {m.kind === 'video' && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        right: 3,
+                        bottom: 3,
+                        width: 14,
+                        height: 14,
+                        borderRadius: 4,
+                        background: 'rgba(0,0,0,0.72)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Film size={9} color="#fff" />
+                    </span>
                   )}
                 </button>
               );
