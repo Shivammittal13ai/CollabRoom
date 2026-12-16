@@ -238,7 +238,7 @@ export function MediaEditorModal({
                 onServerFfmpegTrim={handleServerFfmpegTrim}
               />
             )}
-            {item.kind === 'file' && (
+            {(item.kind === 'file' || item.kind === 'audio') && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
                 <div className="canvas-wrap" style={{ display: 'block', height: 380, padding: 0, overflow: 'hidden' }}>
                   {item.mime_type === 'application/pdf' || item.original_name.toLowerCase().endsWith('.pdf') ? (

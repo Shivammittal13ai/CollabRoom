@@ -19,6 +19,7 @@ import {
   Layers,
   LogOut,
   MessageCircle,
+  Music,
   Play,
   Search,
   Shield,
@@ -480,7 +481,13 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
           return false;
         }
       }
-      if (kindFilter !== 'all' && item.kind !== kindFilter) return false;
+      const effectiveKind: MediaKind =
+        item.kind === 'audio' ||
+        item.mime_type.startsWith('audio/') ||
+        /\.(mp3|wav|ogg|m4a|flac|aac|wma|opus)$/i.test(item.original_name)
+          ? 'audio'
+          : item.kind;
+      if (kindFilter !== 'all' && effectiveKind !== kindFilter) return false;
       if (q) {
         const exifText = Object.values(item.exif || {}).join(' ');
         const hay = `${item.title} ${item.caption} ${item.uploaded_by} ${item.tags.join(' ')} ${exifText}`.toLowerCase();
@@ -1056,6 +1063,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
                   { id: 'all', label: 'All', icon: Layers },
                   { id: 'image', label: 'Photos', icon: ImageIcon },
                   { id: 'video', label: 'Videos', icon: Film },
+                  { id: 'audio', label: 'Audio', icon: Music },
                   { id: 'file', label: 'Files', icon: FileText },
                 ] as const
               ).map(({ id, label, icon: Icon }) => (

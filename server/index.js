@@ -134,9 +134,11 @@ function generateRoomCode() {
 function classifyMime(mime = '', filename = '') {
   if (mime.startsWith('image/')) return 'image';
   if (mime.startsWith('video/')) return 'video';
+  if (mime.startsWith('audio/')) return 'audio';
   const ext = path.extname(filename).toLowerCase();
   if (['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.avif'].includes(ext)) return 'image';
   if (['.mp4', '.webm', '.mov', '.mkv', '.avi', '.m4v'].includes(ext)) return 'video';
+  if (['.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac', '.wma', '.opus'].includes(ext)) return 'audio';
   return 'file';
 }
 

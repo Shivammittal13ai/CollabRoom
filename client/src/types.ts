@@ -1,4 +1,4 @@
-export type MediaKind = 'image' | 'video' | 'file';
+export type MediaKind = 'image' | 'video' | 'audio' | 'file';
 export type MemberRole = 'admin' | 'editor' | 'viewer';
 export type StorageMode = 'local' | 's3';
 
@@ -122,7 +122,7 @@ export interface ActivityEntry {
 export interface ChatRefItem {
   id: string;
   title: string;
-  kind: 'image' | 'video' | 'file';
+  kind: MediaKind;
   url: string;
   thumbUrl?: string | null;
 }

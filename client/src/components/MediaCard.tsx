@@ -9,6 +9,7 @@ import {
   FileText,
   Film,
   Image as ImageIcon,
+  Music,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -51,6 +52,11 @@ export function MediaCard({
   const reactionEntries = Object.entries(item.reactions || {});
   const cacheBustUrl = `${item.url}?v=${item.updated_at}`;
   const isPdf = item.mime_type === 'application/pdf' || item.original_name.toLowerCase().endsWith('.pdf');
+  const isAudio =
+    item.kind === 'audio' ||
+    item.mime_type.startsWith('audio/') ||
+    /\.(mp3|wav|ogg|m4a|flac|aac|wma|opus)$/i.test(item.original_name);
+  const displayKind = isAudio ? 'audio' : item.kind;
   const canDelete =
     myRole === 'admin' ||
     (myRole === 'editor' && item.uploaded_by.toLowerCase() === memberName.toLowerCase());
@@ -74,14 +80,15 @@ export function MediaCard({
             <video src={`${cacheBustUrl}#t=0.5`} muted preload="metadata" playsInline />
           ))}
         {item.kind === 'file' && isPdf && <PdfThumbnail url={cacheBustUrl} />}
-        {item.kind === 'file' && !isPdf && (
+        {(item.kind === 'audio' || (item.kind === 'file' && !isPdf)) && (
           <FileThumbnail url={cacheBustUrl} fileName={item.original_name} mimeType={item.mime_type} />
         )}
         <span className="kind-badge">
-          {item.kind === 'image' && <ImageIcon size={11} style={{ marginRight: 4, verticalAlign: 'middle' }} />}
-          {item.kind === 'video' && <Film size={11} style={{ marginRight: 4, verticalAlign: 'middle' }} />}
-          {item.kind === 'file' && <FileText size={11} style={{ marginRight: 4, verticalAlign: 'middle' }} />}
-          {item.kind}
+          {displayKind === 'image' && <ImageIcon size={11} style={{ marginRight: 4, verticalAlign: 'middle' }} />}
+          {displayKind === 'video' && <Film size={11} style={{ marginRight: 4, verticalAlign: 'middle' }} />}
+          {displayKind === 'audio' && <Music size={11} style={{ marginRight: 4, verticalAlign: 'middle' }} />}
+          {displayKind === 'file' && <FileText size={11} style={{ marginRight: 4, verticalAlign: 'middle' }} />}
+          {displayKind}
         </span>
 
         {item.status === 'pending' && (
