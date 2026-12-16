@@ -220,7 +220,13 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
         setCloudStatus(data.cloudStatus || null);
       })
       .catch((err) => {
-        if (mounted) setError(err instanceof Error ? err.message : 'Failed to load room');
+        if (!mounted) return;
+        const msg = err instanceof Error ? err.message : 'Failed to load room';
+        if (/not found/i.test(msg)) {
+          onRoomDeleted(session.code);
+        } else {
+          setError(msg);
+        }
       });
 
     api.getMessages(session.code, auth).then((msgs) => {

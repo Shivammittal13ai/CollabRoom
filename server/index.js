@@ -231,6 +231,16 @@ const upload = multer({
   limits: { fileSize: 250 * 1024 * 1024 },
 });
 
+// Check which room codes still exist (prunes deleted rooms from clients' recent list)
+app.post('/api/rooms/check', async (req, res) => {
+  const rawCodes = Array.isArray(req.body?.codes) ? req.body.codes : [];
+  const cleanCodes = [...new Set(rawCodes.map((c) => String(c || '').toUpperCase().trim()).filter(Boolean))].slice(0, 30);
+  if (cleanCodes.length === 0) return res.json({ existingCodes: [] });
+  const placeholders = cleanCodes.map(() => '?').join(', ');
+  const rows = await db.all(`SELECT code FROM rooms WHERE code IN (${placeholders})`, ...cleanCodes);
+  res.json({ existingCodes: rows.map((r) => r.code) });
+});
+
 // Room creation
 app.post('/api/rooms', async (req, res) => {
   const { name, createdBy, passcode, roomAvatar = null, memberAvatar = null } = req.body || {};

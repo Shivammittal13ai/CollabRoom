@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Lobby } from './components/Lobby';
 import { RoomWorkspace } from './components/RoomWorkspace';
+import { api } from './lib/api';
 import { applyTheme, getSavedTheme, type ThemeId } from './lib/theme';
 import type { SavedSession } from './types';
 
@@ -54,6 +55,29 @@ export function App() {
     if (code) setInitialCode(code.toUpperCase());
     if (invite) setInitialInvite(invite.toUpperCase());
   }, []);
+
+  // Automatically remove any deleted rooms from Recent Rooms for all users
+  useEffect(() => {
+    if (activeSession || recentSessions.length === 0) return;
+    let cancelled = false;
+    api
+      .checkRoomsExist(recentSessions.map((s) => s.code))
+      .then(({ existingCodes }) => {
+        if (cancelled) return;
+        const validSet = new Set(existingCodes.map((c) => c.toUpperCase()));
+        setRecentSessions((prev) => {
+          const filtered = prev.filter((s) => validSet.has(s.code.toUpperCase()));
+          if (filtered.length !== prev.length) {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
+          }
+          return filtered;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSession]);
 
   function handleEnterRoom(session: SavedSession) {
     setActiveSession(session);

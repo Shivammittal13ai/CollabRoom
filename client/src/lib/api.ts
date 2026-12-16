@@ -66,6 +66,14 @@ export const api = {
     });
   },
 
+  checkRoomsExist(codes: string[]) {
+    return request<{ existingCodes: string[] }>('/api/rooms/check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ codes }),
+    });
+  },
+
   getRoomState(code: string, auth: AuthContext) {
     return request<{
       room: Room;
