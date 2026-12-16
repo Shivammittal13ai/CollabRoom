@@ -18,6 +18,7 @@ import {
   MessageCircle,
   Mic,
   Paperclip,
+  Phone,
   Pin,
   Reply,
   Search,
@@ -33,6 +34,7 @@ import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
 import type { ChatMessage, MemberRole, PresenceMember, RoomItem, RoomMember } from '../types';
 import { Modal } from './Modal';
+import type { ActiveCallRequest } from './VoiceCallOverlay';
 
 interface ChatModalProps {
   open: boolean;
@@ -47,6 +49,7 @@ interface ChatModalProps {
   unreadByChannel: Record<string, number>;
   activeChannel: string; // 'group' or member_name
   onSelectChannel: (channel: string) => void;
+  onStartCall: (req: ActiveCallRequest) => void;
 }
 
 interface StickerItem {
@@ -168,6 +171,7 @@ export function ChatModal({
   unreadByChannel,
   activeChannel,
   onSelectChannel,
+  onStartCall,
 }: ChatModalProps) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -575,9 +579,25 @@ export function ChatModal({
               </span>
             )}
           </div>
-          <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close chat">
-            <X size={16} />
-          </button>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ background: 'rgba(34, 197, 94, 0.16)', borderColor: 'rgba(34, 197, 94, 0.4)', color: '#22c55e' }}
+              onClick={() =>
+                onStartCall({
+                  mode: activeChannel === 'group' ? 'group' : 'dm',
+                  peerName: activeChannel,
+                })
+              }
+              title={activeChannel === 'group' ? 'Start Group Voice Call' : `Voice Call ${activeChannel}`}
+            >
+              <Phone size={15} /> {activeChannel === 'group' ? 'Group Call' : 'Voice Call'}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close chat">
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         <div className="modal-body" style={{ gridTemplateColumns: '210px 1fr', flex: 1, minHeight: 0 }}>

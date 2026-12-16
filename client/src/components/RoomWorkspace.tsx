@@ -51,6 +51,7 @@ import { MediaEditorModal } from './MediaEditorModal';
 import { Modal } from './Modal';
 import { SlideshowModal } from './SlideshowModal';
 import { ThemeSwitcher } from './ThemeSwitcher';
+import { VoiceCallOverlay, type ActiveCallRequest } from './VoiceCallOverlay';
 
 interface RoomWorkspaceProps {
   session: SavedSession;
@@ -118,6 +119,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
   const [showActivity, setShowActivity] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [chatChannel, setChatChannel] = useState<string>('group');
+  const [outgoingCall, setOutgoingCall] = useState<ActiveCallRequest | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [unreadByChannel, setUnreadByChannel] = useState<Record<string, number>>({});
   const [showZipModal, setShowZipModal] = useState(false);
@@ -1182,6 +1184,17 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
         unreadByChannel={unreadByChannel}
         activeChannel={chatChannel}
         onSelectChannel={openChatChannel}
+        onStartCall={(req) => {
+          setShowChat(false);
+          setOutgoingCall(req);
+        }}
+      />
+
+      <VoiceCallOverlay
+        roomCode={session.code}
+        memberName={session.memberName}
+        outgoingCall={outgoingCall}
+        onClearCall={() => setOutgoingCall(null)}
       />
     </div>
   );

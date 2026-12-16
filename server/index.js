@@ -1552,6 +1552,64 @@ io.on('connection', (socket) => {
     socket.to(`collab:${roomCode}:${itemId}`).emit('collab:stroke', { socketId: socket.id, stroke, memberName });
   });
 
+  // WebRTC Voice Call Signaling (1-on-1 DM & Group Voice Calls)
+  socket.on('call:invite', ({ roomCode, target, caller, mode }) => {
+    const code = (roomCode || '').toUpperCase().trim();
+    if (!code || !caller) return;
+    if (mode === 'group') {
+      socket.to(code).emit('call:incoming', { caller, mode: 'group', target: null });
+    } else if (target) {
+      io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:incoming', {
+        caller,
+        mode: 'dm',
+        target,
+      });
+    }
+  });
+
+  socket.on('call:accept', ({ roomCode, target, acceptor, mode }) => {
+    const code = (roomCode || '').toUpperCase().trim();
+    if (!code || !target || !acceptor) return;
+    io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:accepted', {
+      acceptor,
+      mode,
+    });
+  });
+
+  socket.on('call:decline', ({ roomCode, target, decliner }) => {
+    const code = (roomCode || '').toUpperCase().trim();
+    if (!code || !target) return;
+    io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:declined', { decliner });
+  });
+
+  socket.on('call:offer', ({ roomCode, target, sender, sdp }) => {
+    const code = (roomCode || '').toUpperCase().trim();
+    if (!code || !target) return;
+    io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:offer', { sender, sdp });
+  });
+
+  socket.on('call:answer', ({ roomCode, target, sender, sdp }) => {
+    const code = (roomCode || '').toUpperCase().trim();
+    if (!code || !target) return;
+    io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:answer', { sender, sdp });
+  });
+
+  socket.on('call:ice', ({ roomCode, target, sender, candidate }) => {
+    const code = (roomCode || '').toUpperCase().trim();
+    if (!code || !target) return;
+    io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:ice', { sender, candidate });
+  });
+
+  socket.on('call:end', ({ roomCode, target, sender, mode }) => {
+    const code = (roomCode || '').toUpperCase().trim();
+    if (!code) return;
+    if (mode === 'group') {
+      socket.to(code).emit('call:ended', { sender, mode: 'group' });
+    } else if (target) {
+      io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:ended', { sender, mode: 'dm' });
+    }
+  });
+
   socket.on('disconnect', () => {
     const code = socket.data.roomCode;
     const memberName = socket.data.memberName;
