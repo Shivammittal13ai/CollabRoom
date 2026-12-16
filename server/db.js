@@ -154,6 +154,16 @@ const SCHEMA_SQL = `
     created_at BIGINT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_room_edit_req_room ON room_edit_requests(room_code);
+
+  CREATE TABLE IF NOT EXISTS chat_groups (
+    id TEXT PRIMARY KEY,
+    room_code TEXT NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    members TEXT NOT NULL DEFAULT '[]',
+    created_at BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_chat_groups_room ON chat_groups(room_code);
 `;
 
 export async function initDb() {

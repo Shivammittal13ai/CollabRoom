@@ -1,5 +1,6 @@
 import type {
   ActivityEntry,
+  ChatGroup,
   ChatMessage,
   CloudStatus,
   Comment,
@@ -520,6 +521,34 @@ export const api = {
   deleteMessage(code: string, msgId: string, auth: AuthContext) {
     return request<{ deleted: string }>(
       `/api/rooms/${encodeURIComponent(code)}/messages/${msgId}`,
+      { method: 'DELETE' },
+      auth
+    );
+  },
+
+  getChatGroups(code: string, auth: AuthContext) {
+    return request<ChatGroup[]>(
+      `/api/rooms/${encodeURIComponent(code)}/chat-groups`,
+      {},
+      auth
+    );
+  },
+
+  createChatGroup(code: string, name: string, members: string[], auth: AuthContext) {
+    return request<ChatGroup>(
+      `/api/rooms/${encodeURIComponent(code)}/chat-groups`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, members }),
+      },
+      auth
+    );
+  },
+
+  deleteChatGroup(code: string, groupId: string, auth: AuthContext) {
+    return request<{ deleted: string }>(
+      `/api/rooms/${encodeURIComponent(code)}/chat-groups/${encodeURIComponent(groupId)}`,
       { method: 'DELETE' },
       auth
     );

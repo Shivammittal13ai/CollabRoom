@@ -1275,19 +1275,175 @@ app.post('/api/rooms/:code/items/:itemId/reactions', verifyRoomAccess, async (re
 });
 
 // Real-time Chat (Group + Private DMs)
+function parseGroupMembers(group) {
+  try {
+    const arr = typeof group?.members === 'string' ? JSON.parse(group.members) : group?.members;
+    return Array.isArray(arr) ? arr.filter((m) => typeof m === 'string' && m.trim()) : [];
+  } catch {
+    return [];
+  }
+}
+
+function canAccessChatGroup(group, memberName, memberRole) {
+  if (!group) return false;
+  if (memberRole === 'admin') return true;
+  const me = String(memberName || '').trim().toLowerCase();
+  if (!me) return false;
+  if (String(group.created_by || '').trim().toLowerCase() === me) return true;
+  return parseGroupMembers(group).some((m) => m.trim().toLowerCase() === me);
+}
+
+async function getChatGroupTargetNames(roomCode, group) {
+  const targets = new Set();
+  for (const m of parseGroupMembers(group)) {
+    targets.add(m.trim().toLowerCase());
+  }
+  if (group?.created_by) targets.add(String(group.created_by).trim().toLowerCase());
+  const admins = await db.all(
+    `SELECT member_name FROM room_members WHERE room_code = ? AND role = 'admin'`,
+    roomCode
+  );
+  for (const a of admins) {
+    if (a.member_name) targets.add(String(a.member_name).trim().toLowerCase());
+  }
+  const room = await db.get('SELECT created_by FROM rooms WHERE code = ?', roomCode);
+  if (room?.created_by) targets.add(String(room.created_by).trim().toLowerCase());
+  return [...targets];
+}
+
+async function emitToMessageTargets(roomCode, msg, eventName, payload) {
+  if (msg.recipient && msg.recipient.startsWith('group:')) {
+    const groupId = msg.recipient.slice(6);
+    const group = await db.get('SELECT * FROM chat_groups WHERE id = ? AND room_code = ?', groupId, roomCode);
+    if (!group) return;
+    const targets = await getChatGroupTargetNames(roomCode, group);
+    let emitter = io;
+    for (const t of targets) {
+      emitter = emitter.to(`user:${roomCode}:${t}`);
+    }
+    if (targets.length > 0) emitter.emit(eventName, payload);
+  } else if (msg.recipient) {
+    io.to(`user:${roomCode}:${msg.sender.toLowerCase()}`)
+      .to(`user:${roomCode}:${msg.recipient.toLowerCase()}`)
+      .emit(eventName, payload);
+  } else {
+    io.to(roomCode).emit(eventName, payload);
+  }
+}
+
+app.get('/api/rooms/:code/chat-groups', verifyRoomAccess, async (req, res) => {
+  const rows = await db.all(
+    'SELECT * FROM chat_groups WHERE room_code = ? ORDER BY created_at ASC',
+    req.room.code
+  );
+  const visible = rows
+    .filter((g) => canAccessChatGroup(g, req.memberName, req.memberRole))
+    .map((g) => ({ ...g, members: parseGroupMembers(g) }));
+  res.json(visible);
+});
+
+app.post('/api/rooms/:code/chat-groups', verifyRoomAccess, async (req, res) => {
+  const cleanName = String(req.body?.name || '').trim();
+  if (!cleanName) return res.status(400).json({ error: 'Group name is required.' });
+  const rawMembers = Array.isArray(req.body?.members) ? req.body.members : [];
+  const seen = new Set();
+  const memberList = [];
+  const addMember = (m) => {
+    const trimmed = String(m || '').trim();
+    if (!trimmed) return;
+    const lower = trimmed.toLowerCase();
+    if (seen.has(lower)) return;
+    seen.add(lower);
+    memberList.push(trimmed);
+  };
+  addMember(req.memberName);
+  for (const m of rawMembers) addMember(m);
+
+  if (memberList.length < 2) {
+    return res.status(400).json({ error: 'Select at least one other member for a private group.' });
+  }
+
+  const group = {
+    id: crypto.randomUUID(),
+    room_code: req.room.code,
+    name: cleanName.slice(0, 60),
+    created_by: req.memberName,
+    members: JSON.stringify(memberList),
+    created_at: Date.now(),
+  };
+
+  await db.run(
+    'INSERT INTO chat_groups (id, room_code, name, created_by, members, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    group.id,
+    group.room_code,
+    group.name,
+    group.created_by,
+    group.members,
+    group.created_at
+  );
+
+  const payload = { ...group, members: memberList };
+  const targets = await getChatGroupTargetNames(req.room.code, payload);
+  let emitter = io;
+  for (const t of targets) {
+    emitter = emitter.to(`user:${req.room.code}:${t}`);
+  }
+  if (targets.length > 0) emitter.emit('chat_group:created', payload);
+
+  res.status(201).json(payload);
+});
+
+app.delete('/api/rooms/:code/chat-groups/:groupId', verifyRoomAccess, async (req, res) => {
+  const group = await db.get(
+    'SELECT * FROM chat_groups WHERE id = ? AND room_code = ?',
+    req.params.groupId,
+    req.room.code
+  );
+  if (!group) return res.status(404).json({ error: 'Private group not found.' });
+  const isCreator = String(group.created_by || '').toLowerCase() === String(req.memberName || '').toLowerCase();
+  if (req.memberRole !== 'admin' && !isCreator) {
+    return res.status(403).json({ error: 'Only the group creator or Room Admin can delete this group.' });
+  }
+
+  const targets = await getChatGroupTargetNames(req.room.code, group);
+  await db.run('DELETE FROM messages WHERE room_code = ? AND recipient = ?', req.room.code, `group:${group.id}`);
+  await db.run('DELETE FROM chat_groups WHERE id = ? AND room_code = ?', group.id, req.room.code);
+
+  let emitter = io;
+  for (const t of targets) {
+    emitter = emitter.to(`user:${req.room.code}:${t}`);
+  }
+  if (targets.length > 0) emitter.emit('chat_group:deleted', { id: group.id });
+
+  res.json({ deleted: group.id });
+});
+
 app.get('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
   const me = req.memberName.toLowerCase();
+  const groups = await db.all('SELECT * FROM chat_groups WHERE room_code = ?', req.room.code);
+  const allowedGroupRecipients = new Set(
+    groups
+      .filter((g) => canAccessChatGroup(g, req.memberName, req.memberRole))
+      .map((g) => `group:${g.id}`)
+  );
+
   const rows = await db.all(
     `SELECT * FROM messages
      WHERE room_code = ?
-       AND (recipient IS NULL OR lower(sender) = ? OR lower(recipient) = ?)
+       AND (recipient IS NULL OR recipient LIKE 'group:%' OR lower(sender) = ? OR lower(recipient) = ?)
      ORDER BY created_at ASC
      LIMIT 300`,
     req.room.code,
     me,
     me
   );
-  res.json(rows);
+  const filtered = rows.filter((r) => {
+    if (r.recipient && r.recipient.startsWith('group:')) {
+      return allowedGroupRecipients.has(r.recipient);
+    }
+    return true;
+  });
+  res.json(filtered);
 });
 
 app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
@@ -1313,6 +1469,16 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
   const cleanSender = (sender || req.memberName || 'Member').trim();
   const cleanRecipient = recipient?.trim() ? recipient.trim() : null;
 
+  let groupTargetSet = null;
+  if (cleanRecipient && cleanRecipient.startsWith('group:')) {
+    const groupId = cleanRecipient.slice(6);
+    const group = await db.get('SELECT * FROM chat_groups WHERE id = ? AND room_code = ?', groupId, req.room.code);
+    if (!group || !canAccessChatGroup(group, cleanSender, req.memberRole)) {
+      return res.status(403).json({ error: 'You do not have access to this private group.' });
+    }
+    groupTargetSet = new Set(await getChatGroupTargetNames(req.room.code, group));
+  }
+
   // Determine which recipients are currently online for immediate double-tick delivery
   const deliveredList = [];
   const onlineMap = roomMembers.get(req.room.code);
@@ -1321,7 +1487,12 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     for (const m of onlineMap.values()) {
       const lower = m.name.toLowerCase();
       if (lower === cleanSender.toLowerCase() || seen.has(lower)) continue;
-      if (!cleanRecipient || lower === cleanRecipient.toLowerCase()) {
+      if (groupTargetSet) {
+        if (groupTargetSet.has(lower)) {
+          seen.add(lower);
+          deliveredList.push(m.name);
+        }
+      } else if (!cleanRecipient || lower === cleanRecipient.toLowerCase()) {
         seen.add(lower);
         deliveredList.push(m.name);
       }
@@ -1374,24 +1545,12 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     msg.created_at
   );
 
-  if (cleanRecipient) {
-    io.to(`user:${req.room.code}:${cleanSender.toLowerCase()}`)
-      .to(`user:${req.room.code}:${cleanRecipient.toLowerCase()}`)
-      .emit('chat:message', msg);
-  } else {
-    io.to(req.room.code).emit('chat:message', msg);
-  }
+  await emitToMessageTargets(req.room.code, msg, 'chat:message', msg);
   res.status(201).json(msg);
 });
 
-function emitChatUpdate(roomCode, msg) {
-  if (msg.recipient) {
-    io.to(`user:${roomCode}:${msg.sender.toLowerCase()}`)
-      .to(`user:${roomCode}:${msg.recipient.toLowerCase()}`)
-      .emit('chat:message_updated', msg);
-  } else {
-    io.to(roomCode).emit('chat:message_updated', msg);
-  }
+async function emitChatUpdate(roomCode, msg) {
+  await emitToMessageTargets(roomCode, msg, 'chat:message_updated', msg);
 }
 
 app.post('/api/rooms/:code/messages/:msgId/react', verifyRoomAccess, async (req, res) => {
@@ -1445,13 +1604,7 @@ app.delete('/api/rooms/:code/messages/:msgId', verifyRoomAccess, async (req, res
     return res.status(403).json({ error: 'Only the sender or an Admin can delete this message.' });
   }
   await db.run('DELETE FROM messages WHERE id = ?', msg.id);
-  if (msg.recipient) {
-    io.to(`user:${req.room.code}:${msg.sender.toLowerCase()}`)
-      .to(`user:${req.room.code}:${msg.recipient.toLowerCase()}`)
-      .emit('chat:message_deleted', { id: msg.id });
-  } else {
-    io.to(req.room.code).emit('chat:message_deleted', { id: msg.id });
-  }
+  await emitToMessageTargets(req.room.code, msg, 'chat:message_deleted', { id: msg.id });
   res.json({ deleted: msg.id });
 });
 
@@ -1459,6 +1612,17 @@ app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single
   if (!req.file) return res.status(400).json({ error: 'Attachment file is required.' });
   const cleanSender = (req.body.sender || req.memberName || 'Member').trim();
   const cleanRecipient = req.body.recipient?.trim() ? req.body.recipient.trim() : null;
+
+  let groupTargetSet = null;
+  if (cleanRecipient && cleanRecipient.startsWith('group:')) {
+    const groupId = cleanRecipient.slice(6);
+    const group = await db.get('SELECT * FROM chat_groups WHERE id = ? AND room_code = ?', groupId, req.room.code);
+    if (!group || !canAccessChatGroup(group, cleanSender, req.memberRole)) {
+      return res.status(403).json({ error: 'You do not have access to this private group.' });
+    }
+    groupTargetSet = new Set(await getChatGroupTargetNames(req.room.code, group));
+  }
+
   const refItem = req.body.refItem || null;
   const isAudio = req.body.msgType === 'audio' || (req.file.mimetype || '').startsWith('audio/');
   const kind = isAudio ? 'audio' : classifyMime(req.file.mimetype, req.file.originalname);
@@ -1476,7 +1640,12 @@ app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single
     for (const m of onlineMap.values()) {
       const lower = m.name.toLowerCase();
       if (lower === cleanSender.toLowerCase() || seen.has(lower)) continue;
-      if (!cleanRecipient || lower === cleanRecipient.toLowerCase()) {
+      if (groupTargetSet) {
+        if (groupTargetSet.has(lower)) {
+          seen.add(lower);
+          deliveredList.push(m.name);
+        }
+      } else if (!cleanRecipient || lower === cleanRecipient.toLowerCase()) {
         seen.add(lower);
         deliveredList.push(m.name);
       }
@@ -1529,13 +1698,7 @@ app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single
     msg.created_at
   );
 
-  if (cleanRecipient) {
-    io.to(`user:${req.room.code}:${cleanSender.toLowerCase()}`)
-      .to(`user:${req.room.code}:${cleanRecipient.toLowerCase()}`)
-      .emit('chat:message', msg);
-  } else {
-    io.to(req.room.code).emit('chat:message', msg);
-  }
+  await emitToMessageTargets(req.room.code, msg, 'chat:message', msg);
   res.status(201).json(msg);
 });
 
@@ -1705,6 +1868,7 @@ io.on('connection', (socket) => {
       if (!code || !cleanReader) return;
 
       const isGroup = !channel || channel === 'group';
+      const isPrivateGroup = Boolean(channel && channel.startsWith('group:'));
       const rows = isGroup
         ? await db.all(
             `SELECT id, delivered_to, read_by, read_timestamps FROM messages
@@ -1712,13 +1876,21 @@ io.on('connection', (socket) => {
             code,
             cleanReader
           )
-        : await db.all(
-            `SELECT id, delivered_to, read_by, read_timestamps FROM messages
-             WHERE room_code = ? AND lower(sender) = lower(?) AND lower(recipient) = lower(?)`,
-            code,
-            channel,
-            cleanReader
-          );
+        : isPrivateGroup
+          ? await db.all(
+              `SELECT id, delivered_to, read_by, read_timestamps FROM messages
+               WHERE room_code = ? AND recipient = ? AND lower(sender) != lower(?)`,
+              code,
+              channel,
+              cleanReader
+            )
+          : await db.all(
+              `SELECT id, delivered_to, read_by, read_timestamps FROM messages
+               WHERE room_code = ? AND lower(sender) = lower(?) AND lower(recipient) = lower(?)`,
+              code,
+              channel,
+              cleanReader
+            );
 
       const updated = [];
       for (const row of rows) {

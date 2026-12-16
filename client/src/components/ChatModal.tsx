@@ -22,6 +22,7 @@ import {
   Phone,
   PhoneMissed,
   Pin,
+  Plus,
   Reply,
   Search,
   Send,
@@ -35,7 +36,7 @@ import {
 } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
-import type { ChatMessage, MemberRole, PresenceMember, RoomItem, RoomMember } from '../types';
+import type { ChatGroup, ChatMessage, MemberRole, PresenceMember, RoomItem, RoomMember } from '../types';
 import { Modal } from './Modal';
 import { parseRefItems } from './MiniChatWidget';
 import type { ActiveCallRequest } from './VoiceCallOverlay';
@@ -51,8 +52,11 @@ interface ChatModalProps {
   members: RoomMember[];
   onlineMembers: PresenceMember[];
   unreadByChannel: Record<string, number>;
-  activeChannel: string; // 'group' or member_name
+  activeChannel: string; // 'group', 'group:<id>', or member_name
   onSelectChannel: (channel: string) => void;
+  chatGroups: ChatGroup[];
+  onChatGroupCreated?: (group: ChatGroup) => void;
+  onChatGroupDeleted?: (groupId: string) => void;
   onStartCall: (req: ActiveCallRequest) => void;
   onOpenMediaRef?: (itemId: string) => void;
 }
@@ -181,6 +185,9 @@ export function ChatModal({
   unreadByChannel,
   activeChannel,
   onSelectChannel,
+  chatGroups,
+  onChatGroupCreated,
+  onChatGroupDeleted,
   onStartCall,
   onOpenMediaRef,
 }: ChatModalProps) {
@@ -200,6 +207,13 @@ export function ChatModal({
   const [infoMsg, setInfoMsg] = useState<ChatMessage | null>(null);
   const [pinnedIdx, setPinnedIdx] = useState(0);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+
+  // Private Chat Groups creator state
+  const [showCreateGroup, setShowCreateGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupMembers, setNewGroupMembers] = useState<string[]>([]);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [groupError, setGroupError] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -237,13 +251,24 @@ export function ChatModal({
     return Array.from(map.values());
   }, [members, onlineMembers, auth.memberName]);
 
+  const activePrivateGroup = useMemo(() => {
+    if (!activeChannel.startsWith('group:')) return null;
+    const gid = activeChannel.slice(6);
+    return chatGroups.find((g) => g.id === gid) || null;
+  }, [activeChannel, chatGroups]);
+
   const mentionMatch = text.match(/(?:^|\s)@([^\s]*)$/);
   const mentionQuery = mentionMatch ? mentionMatch[1].toLowerCase() : null;
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
-    const pool = activeChannel === 'group' ? ['everyone', ...peerNames] : peerNames;
+    const pool =
+      activeChannel === 'group'
+        ? ['everyone', ...peerNames]
+        : activePrivateGroup
+          ? ['everyone', ...activePrivateGroup.members.filter((m) => m.toLowerCase() !== auth.memberName.toLowerCase())]
+          : peerNames;
     return pool.filter((n) => n.toLowerCase().includes(mentionQuery)).slice(0, 6);
-  }, [mentionQuery, activeChannel, peerNames]);
+  }, [mentionQuery, activeChannel, activePrivateGroup, peerNames, auth.memberName]);
 
   function insertMention(name: string) {
     setText((prev) => prev.replace(/(^|\s)@([^\s]*)$/, `$1@${name} `));
@@ -284,10 +309,13 @@ export function ChatModal({
     if (activeChannel === 'group') {
       return messages.filter((m) => !m.recipient);
     }
+    if (activeChannel.startsWith('group:')) {
+      return messages.filter((m) => m.recipient === activeChannel);
+    }
     const target = activeChannel.toLowerCase();
     const me = auth.memberName.toLowerCase();
     return messages.filter((m) => {
-      if (!m.recipient) return false;
+      if (!m.recipient || m.recipient.startsWith('group:')) return false;
       const s = m.sender.toLowerCase();
       const r = m.recipient.toLowerCase();
       return (s === me && r === target) || (s === target && r === me);
@@ -354,11 +382,14 @@ export function ChatModal({
     const onTyping = ({ sender, recipient }: { sender: string; recipient: string | null }) => {
       if (sender.toLowerCase() === auth.memberName.toLowerCase()) return;
       const matchesGroup = activeChannel === 'group' && !recipient;
+      const matchesPrivateGroup = activeChannel.startsWith('group:') && recipient === activeChannel;
       const matchesDm =
         activeChannel !== 'group' &&
+        !activeChannel.startsWith('group:') &&
         recipient &&
+        !recipient.startsWith('group:') &&
         sender.toLowerCase() === activeChannel.toLowerCase();
-      if (matchesGroup || matchesDm) {
+      if (matchesGroup || matchesPrivateGroup || matchesDm) {
         setTypingUser(sender);
         clearTimeout(timer);
         timer = setTimeout(() => setTypingUser(null), 1800);
@@ -370,6 +401,44 @@ export function ChatModal({
       clearTimeout(timer);
     };
   }, [activeChannel, auth.memberName]);
+
+  async function handleCreatePrivateGroup(e: FormEvent) {
+    e.preventDefault();
+    if (!newGroupName.trim() || creatingGroup) return;
+    if (newGroupMembers.length === 0) {
+      setGroupError('Select at least 1 member.');
+      return;
+    }
+    setGroupError(null);
+    setCreatingGroup(true);
+    try {
+      const created = await api.createChatGroup(roomCode, newGroupName.trim(), newGroupMembers, auth);
+      onChatGroupCreated?.(created);
+      setNewGroupName('');
+      setNewGroupMembers([]);
+      setShowCreateGroup(false);
+      onSelectChannel(`group:${created.id}`);
+    } catch (err) {
+      setGroupError(err instanceof Error ? err.message : 'Failed to create group');
+    } finally {
+      setCreatingGroup(false);
+    }
+  }
+
+  async function handleDeletePrivateGroup(groupId: string) {
+    try {
+      await api.deleteChatGroup(roomCode, groupId, auth);
+      onChatGroupDeleted?.(groupId);
+    } catch {
+      // ignore
+    }
+  }
+
+  function toggleNewGroupMember(name: string) {
+    setNewGroupMembers((prev) =>
+      prev.includes(name) ? prev.filter((m) => m !== name) : [...prev, name]
+    );
+  }
 
   async function handleSend(e: FormEvent) {
     e.preventDefault();
@@ -582,45 +651,68 @@ export function ChatModal({
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
             <MessageCircle size={18} color="var(--accent)" style={{ flexShrink: 0 }} />
             <h1 id="chat-modal-title" style={{ margin: 0, fontSize: '1.05rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {activeChannel === 'group' ? 'Group Chat' : `Private Chat with ${activeChannel}`}
+              {activeChannel === 'group'
+                ? 'Group Chat'
+                : activePrivateGroup
+                  ? activePrivateGroup.name
+                  : `Private Chat with ${activeChannel}`}
             </h1>
             {activeChannel !== 'group' && (
-              <span className="count-pill chat-private-badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                <Lock size={11} /> Private
+              <span
+                className="count-pill chat-private-badge"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}
+                title={activePrivateGroup ? `Members: ${activePrivateGroup.members.join(', ')}` : 'Private 1-on-1 Chat'}
+              >
+                <Lock size={11} /> {activePrivateGroup ? `${activePrivateGroup.members.length} members` : 'Private'}
               </span>
             )}
           </div>
           <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ background: 'rgba(34, 197, 94, 0.16)', borderColor: 'rgba(34, 197, 94, 0.4)', color: '#22c55e' }}
-              onClick={() =>
-                onStartCall({
-                  mode: activeChannel === 'group' ? 'group' : 'dm',
-                  peerName: activeChannel,
-                  callType: 'audio',
-                })
-              }
-              title={activeChannel === 'group' ? 'Start Group Voice Call' : `Voice Call ${activeChannel}`}
-            >
-              <Phone size={15} /> <span className="chat-call-label">{activeChannel === 'group' ? 'Voice' : 'Voice Call'}</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ background: 'rgba(99, 102, 241, 0.16)', borderColor: 'rgba(99, 102, 241, 0.45)', color: '#a5b4fc' }}
-              onClick={() =>
-                onStartCall({
-                  mode: activeChannel === 'group' ? 'group' : 'dm',
-                  peerName: activeChannel,
-                  callType: 'video',
-                })
-              }
-              title={activeChannel === 'group' ? 'Start Group Video Call' : `Video Call ${activeChannel}`}
-            >
-              <Video size={15} /> <span className="chat-call-label">{activeChannel === 'group' ? 'Video' : 'Video Call'}</span>
-            </button>
+            {activePrivateGroup &&
+              (myRole === 'admin' || activePrivateGroup.created_by.toLowerCase() === auth.memberName.toLowerCase()) && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  onClick={() => handleDeletePrivateGroup(activePrivateGroup.id)}
+                  title="Delete private group"
+                >
+                  <Trash2 size={14} />
+                </button>
+              )}
+            {!activePrivateGroup && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ background: 'rgba(34, 197, 94, 0.16)', borderColor: 'rgba(34, 197, 94, 0.4)', color: '#22c55e' }}
+                  onClick={() =>
+                    onStartCall({
+                      mode: activeChannel === 'group' ? 'group' : 'dm',
+                      peerName: activeChannel,
+                      callType: 'audio',
+                    })
+                  }
+                  title={activeChannel === 'group' ? 'Start Group Voice Call' : `Voice Call ${activeChannel}`}
+                >
+                  <Phone size={15} /> <span className="chat-call-label">{activeChannel === 'group' ? 'Voice' : 'Voice Call'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ background: 'rgba(99, 102, 241, 0.16)', borderColor: 'rgba(99, 102, 241, 0.45)', color: '#a5b4fc' }}
+                  onClick={() =>
+                    onStartCall({
+                      mode: activeChannel === 'group' ? 'group' : 'dm',
+                      peerName: activeChannel,
+                      callType: 'video',
+                    })
+                  }
+                  title={activeChannel === 'group' ? 'Start Group Video Call' : `Video Call ${activeChannel}`}
+                >
+                  <Video size={15} /> <span className="chat-call-label">{activeChannel === 'group' ? 'Video' : 'Video Call'}</span>
+                </button>
+              </>
+            )}
             <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close chat">
               <X size={16} />
             </button>
@@ -647,6 +739,140 @@ export function ChatModal({
                   </span>
                 )}
               </button>
+            </div>
+
+            <div className="chat-sidebar-section">
+              <div
+                className="sidebar-section-title"
+                style={{ paddingLeft: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <Lock size={11} /> Private Groups
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ padding: '2px 6px', fontSize: '0.7rem', gap: 3 }}
+                  onClick={() => {
+                    setShowCreateGroup((v) => !v);
+                    setGroupError(null);
+                  }}
+                  title="Create a Private Group"
+                >
+                  <Plus size={11} /> New
+                </button>
+              </div>
+
+              {showCreateGroup && (
+                <form
+                  onSubmit={handleCreatePrivateGroup}
+                  style={{
+                    padding: 8,
+                    marginBottom: 8,
+                    borderRadius: 10,
+                    background: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-strong)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <input
+                    className="input"
+                    style={{ fontSize: '0.78rem', padding: '5px 8px' }}
+                    placeholder="Group name (e.g. Trip Plan)"
+                    value={newGroupName}
+                    onChange={(e) => setNewGroupName(e.target.value)}
+                    maxLength={60}
+                  />
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                    Select members (Admin also sees):
+                  </div>
+                  <div style={{ maxHeight: 110, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    {peerNames.length === 0 && (
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>No other members yet.</div>
+                    )}
+                    {peerNames.map((name) => (
+                      <label
+                        key={name}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          fontSize: '0.76rem',
+                          cursor: 'pointer',
+                          padding: '2px 4px',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={newGroupMembers.includes(name)}
+                          onChange={() => toggleNewGroupMember(name)}
+                        />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
+                      </label>
+                    ))}
+                  </div>
+                  {groupError && (
+                    <div style={{ fontSize: '0.72rem', color: '#f87171' }}>{groupError}</div>
+                  )}
+                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ fontSize: '0.72rem', padding: '3px 8px' }}
+                      onClick={() => setShowCreateGroup(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn btn-sm btn-primary"
+                      style={{ fontSize: '0.72rem', padding: '3px 8px' }}
+                      disabled={creatingGroup || !newGroupName.trim() || newGroupMembers.length === 0}
+                    >
+                      {creatingGroup ? 'Creating...' : 'Create'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="nav-list">
+                {chatGroups.length === 0 && !showCreateGroup && (
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', padding: '4px 8px' }}>
+                    No private groups yet.
+                  </div>
+                )}
+                {chatGroups.map((g) => {
+                  const key = `group:${g.id}`;
+                  const unread = unreadByChannel[key] || 0;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      className={`nav-item ${activeChannel === key ? 'active' : ''}`}
+                      onClick={() => onSelectChannel(key)}
+                      title={`Members: ${g.members.join(', ')}`}
+                    >
+                      <span className="nav-item-left" style={{ gap: 6, minWidth: 0 }}>
+                        <Lock size={13} style={{ flexShrink: 0, opacity: 0.85 }} />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {g.name}
+                        </span>
+                      </span>
+                      {unread > 0 ? (
+                        <span className="count-pill" style={{ background: 'var(--accent)', color: '#fff' }}>
+                          {unread}
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                          {g.members.length}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="chat-sidebar-section">
@@ -1368,6 +1594,16 @@ export function ChatModal({
                   <button type="button" className="btn btn-sm btn-primary" onClick={() => handleForwardToChannel('group')}>
                     # Group Chat
                   </button>
+                  {chatGroups.map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => handleForwardToChannel(`group:${g.id}`)}
+                    >
+                      <Lock size={11} /> {g.name}
+                    </button>
+                  ))}
                   {peerNames.map((name) => (
                     <button key={name} type="button" className="btn btn-sm" onClick={() => handleForwardToChannel(name)}>
                       {name}

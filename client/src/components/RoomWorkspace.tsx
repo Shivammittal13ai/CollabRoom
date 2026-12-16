@@ -40,6 +40,7 @@ import { getDisplayTags } from '../lib/smartTags';
 import type { ThemeId } from '../lib/theme';
 import type {
   ActivityEntry,
+  ChatGroup,
   ChatMessage,
   CloudStatus,
   Comment,
@@ -168,6 +169,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
   const [returnToChat, setReturnToChat] = useState<{ source: 'mini' | 'full'; channel: string } | null>(null);
   const [outgoingCall, setOutgoingCall] = useState<ActiveCallRequest | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [chatGroups, setChatGroups] = useState<ChatGroup[]>([]);
   const [unreadByChannel, setUnreadByChannel] = useState<Record<string, number>>({});
   const [showZipModal, setShowZipModal] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -377,6 +379,10 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       if (mounted) setMessages(msgs);
     }).catch(() => {});
 
+    api.getChatGroups(session.code, auth).then((groups) => {
+      if (mounted) setChatGroups(groups);
+    }).catch(() => {});
+
     const socket = getSocket();
     const joinRoom = () => {
       socket.emit('room:join', { roomCode: session.code, memberName: session.memberName });
@@ -440,9 +446,14 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
       const isMe = msg.sender.toLowerCase() === session.memberName.toLowerCase();
       if (!isMe) {
-        const key = msg.recipient ? msg.sender.toLowerCase() : 'group';
+        const isPrivGroup = Boolean(msg.recipient && msg.recipient.startsWith('group:'));
+        const key = msg.recipient
+          ? isPrivGroup
+            ? msg.recipient!
+            : msg.sender.toLowerCase()
+          : 'group';
         const viewingThis =
-          showChatRef.current && chatChannelRef.current.toLowerCase() === key;
+          showChatRef.current && chatChannelRef.current.toLowerCase() === key.toLowerCase();
         if (!viewingThis) {
           setUnreadByChannel((prev) => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
           const lowerBody = (msg.body || '').toLowerCase();
@@ -451,15 +462,25 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
             lowerBody.includes('@everyone') ||
             lowerBody.includes('@all');
           showToast(
-            msg.recipient
-              ? `Private DM from ${msg.sender}: ${msg.body.slice(0, 40)}`
-              : mentionedMe
-                ? `📣 ${msg.sender} mentioned you: ${msg.body.slice(0, 40)}`
-                : `${msg.sender}: ${msg.body.slice(0, 40)}`
+            isPrivGroup
+              ? `Private group (${msg.sender}): ${msg.body.slice(0, 40)}`
+              : msg.recipient
+                ? `Private DM from ${msg.sender}: ${msg.body.slice(0, 40)}`
+                : mentionedMe
+                  ? `📣 ${msg.sender} mentioned you: ${msg.body.slice(0, 40)}`
+                  : `${msg.sender}: ${msg.body.slice(0, 40)}`
           );
           if (soundEnabledRef.current) playNotificationChime();
         }
       }
+    };
+    const onChatGroupCreated = (group: ChatGroup) => {
+      setChatGroups((prev) => (prev.some((g) => g.id === group.id) ? prev : [...prev, group]));
+    };
+    const onChatGroupDeleted = ({ id }: { id: string }) => {
+      setChatGroups((prev) => prev.filter((g) => g.id !== id));
+      setMessages((prev) => prev.filter((m) => m.recipient !== `group:${id}`));
+      setChatChannel((curr) => (curr === `group:${id}` ? 'group' : curr));
     };
     const onMemberEvent = ({ type, memberName }: { type: 'joined' | 'left'; memberName: string }) => {
       if (memberName.toLowerCase() === session.memberName.toLowerCase()) return;
@@ -517,6 +538,9 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
         api.getMessages(session.code, auth).then((msgs) => {
           if (mounted) setMessages(msgs);
         }).catch(() => {});
+        api.getChatGroups(session.code, auth).then((groups) => {
+          if (mounted) setChatGroups(groups);
+        }).catch(() => {});
       } else if (myRoleRef.current !== 'admin') {
         showToast('Admin put this room into Sleep Mode.');
         setShowChat(false);
@@ -543,6 +567,8 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
     socket.on('comment:added', onCommentAdded);
     socket.on('activity:added', onActivityAdded);
     socket.on('chat:message', onChatMessage);
+    socket.on('chat_group:created', onChatGroupCreated);
+    socket.on('chat_group:deleted', onChatGroupDeleted);
     socket.on('chat:receipts_updated', onChatReceipts);
     socket.on('chat:message_updated', onChatUpdated);
     socket.on('chat:message_deleted', onChatDeleted);
@@ -566,6 +592,8 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       socket.off('comment:added', onCommentAdded);
       socket.off('activity:added', onActivityAdded);
       socket.off('chat:message', onChatMessage);
+      socket.off('chat_group:created', onChatGroupCreated);
+      socket.off('chat_group:deleted', onChatGroupDeleted);
       socket.off('chat:receipts_updated', onChatReceipts);
       socket.off('chat:message_updated', onChatUpdated);
       socket.off('chat:message_deleted', onChatDeleted);
@@ -2172,6 +2200,15 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
         myRole={myRole}
         auth={auth}
         messages={messages}
+        chatGroups={chatGroups}
+        onChatGroupCreated={(group) =>
+          setChatGroups((prev) => (prev.some((g) => g.id === group.id) ? prev : [...prev, group]))
+        }
+        onChatGroupDeleted={(id) => {
+          setChatGroups((prev) => prev.filter((g) => g.id !== id));
+          setMessages((prev) => prev.filter((m) => m.recipient !== `group:${id}`));
+          setChatChannel((curr) => (curr === `group:${id}` ? 'group' : curr));
+        }}
         items={items}
         members={roomMembers}
         onlineMembers={onlineMembers}

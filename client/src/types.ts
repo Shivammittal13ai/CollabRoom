@@ -159,6 +159,15 @@ export interface ChatMessage {
   created_at: number;
 }
 
+export interface ChatGroup {
+  id: string;
+  room_code: string;
+  name: string;
+  created_by: string;
+  members: string[];
+  created_at: number;
+}
+
 export interface PresenceMember {
   id: string;
   name: string;
