@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { readSheet } from 'read-excel-file/browser';
-import { FileArchive, FileCode, FileSpreadsheet, FileText, Music, Presentation } from 'lucide-react';
+import { FileArchive, FileCode, FileSpreadsheet, FileText, Music, Pause, Play, Presentation, Repeat } from 'lucide-react';
 
 interface FileThumbnailProps {
   url: string;
@@ -58,6 +58,10 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
 
   const [sheetRows, setSheetRows] = useState<string[][] | null>(null);
   const [textSnippet, setTextSnippet] = useState<string | null>(null);
+  const [audioPlaying, setAudioPlaying] = useState(false);
+  const [audioSpeed, setAudioSpeed] = useState(1);
+  const [audioLoop, setAudioLoop] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -305,7 +309,161 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
     );
   }
 
-  // Styled Google Drive-style Card for Spreadsheet (fallback), Word, PPT, Archive, Audio, Other
+  // Interactive Audio Player (MP3, WAV, OGG, M4A, FLAC)
+  if (isAudio) {
+    if (mode === 'full') {
+      return (
+        <div
+          style={{
+            width: '100%',
+            height: '100%',
+            background: 'linear-gradient(145deg, #3b0764, #5b21b6)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 16,
+            padding: 20,
+            color: '#fff',
+          }}
+        >
+          <div
+            style={{
+              width: 68,
+              height: 68,
+              borderRadius: 18,
+              background: 'rgba(255, 255, 255, 0.14)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              border: '1px solid rgba(255, 255, 255, 0.25)',
+            }}
+          >
+            <Music size={34} color="#fff" />
+          </div>
+          <div style={{ textAlign: 'center', maxWidth: '90%' }}>
+            <div style={{ fontWeight: 700, fontSize: '0.92rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {fileName}
+            </div>
+            <div style={{ fontSize: '0.74rem', color: '#ddd6fe', marginTop: 2 }}>{ext} Audio</div>
+          </div>
+          <audio
+            ref={audioRef}
+            controls
+            loop={audioLoop}
+            preload="metadata"
+            src={url}
+            onPlay={() => setAudioPlaying(true)}
+            onPause={() => setAudioPlaying(false)}
+            onEnded={() => setAudioPlaying(false)}
+            style={{ width: '100%', maxWidth: 420 }}
+          />
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {[0.75, 1, 1.25, 1.5, 2].map((rate) => (
+              <button
+                key={rate}
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setAudioSpeed(rate);
+                  if (audioRef.current) audioRef.current.playbackRate = rate;
+                }}
+                style={{
+                  padding: '3px 9px',
+                  fontSize: '0.74rem',
+                  background: audioSpeed === rate ? '#fff' : 'rgba(255,255,255,0.14)',
+                  color: audioSpeed === rate ? '#3b0764' : '#fff',
+                  borderColor: 'rgba(255,255,255,0.25)',
+                }}
+              >
+                {rate}x
+              </button>
+            ))}
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setAudioLoop((l) => !l)}
+              style={{
+                padding: '3px 9px',
+                fontSize: '0.74rem',
+                background: audioLoop ? '#22c55e' : 'rgba(255,255,255,0.14)',
+                color: '#fff',
+                borderColor: 'rgba(255,255,255,0.25)',
+              }}
+            >
+              <Repeat size={12} /> Loop
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        style={{
+          width: '100%',
+          height: '100%',
+          background: 'linear-gradient(145deg, #4c1d95, #6d28d9)',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 8,
+          padding: 14,
+          color: '#fff',
+        }}
+      >
+        <audio
+          ref={audioRef}
+          preload="none"
+          src={url}
+          onPlay={() => setAudioPlaying(true)}
+          onPause={() => setAudioPlaying(false)}
+          onEnded={() => setAudioPlaying(false)}
+        />
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            const el = audioRef.current;
+            if (!el) return;
+            if (el.paused) el.play().catch(() => {});
+            else el.pause();
+          }}
+          title={audioPlaying ? 'Pause audio' : 'Play audio'}
+          style={{
+            width: 52,
+            height: 52,
+            borderRadius: '50%',
+            background: 'rgba(255, 255, 255, 0.18)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            border: '1px solid rgba(255, 255, 255, 0.35)',
+            cursor: 'pointer',
+            color: '#fff',
+          }}
+        >
+          {audioPlaying ? <Pause size={24} /> : <Play size={24} style={{ marginLeft: 2 }} />}
+        </button>
+        <span
+          style={{
+            fontSize: '0.72rem',
+            fontWeight: 700,
+            letterSpacing: 0.5,
+            padding: '2px 10px',
+            borderRadius: 999,
+            background: 'rgba(0, 0, 0, 0.3)',
+            color: '#c4b5fd',
+          }}
+        >
+          {audioPlaying ? 'Playing...' : `${ext} Audio`}
+        </span>
+      </div>
+    );
+  }
+
+  // Styled Google Drive-style Card for Spreadsheet (fallback), Word, PPT, Archive, Other
   const theme = isSpreadsheet
     ? { bg: 'linear-gradient(145deg, #14532d, #166534)', badge: '#22c55e', label: `${ext} Sheet`, Icon: FileSpreadsheet }
     : isDoc

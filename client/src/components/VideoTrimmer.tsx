@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Play, Scissors, Check, CopyPlus, Zap } from 'lucide-react';
+import { Check, CopyPlus, Pause, Play, Repeat, RotateCcw, RotateCw, Scissors, Zap } from 'lucide-react';
 import type { RoomItem } from '../types';
 
 interface VideoTrimmerProps {
@@ -29,6 +29,9 @@ export function VideoTrimmer({
   const [trimStart, setTrimStart] = useState(item.trim_start || 0);
   const [trimEnd, setTrimEnd] = useState(item.trim_end || 0);
   const [compress, setCompress] = useState(true);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [loop, setLoop] = useState(false);
 
   useEffect(() => {
     setTrimStart(item.trim_start || 0);
@@ -71,10 +74,77 @@ export function VideoTrimmer({
           src={`${item.url}?v=${item.updated_at}`}
           poster={item.thumbUrl ? `${item.thumbUrl}?v=${item.updated_at}` : undefined}
           controls
+          loop={loop}
           playsInline
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
           onLoadedMetadata={handleLoadedMetadata}
           onTimeUpdate={handleTimeUpdate}
         />
+      </div>
+
+      <div className="editor-controls" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            onClick={() => {
+              const v = videoRef.current;
+              if (!v) return;
+              if (v.paused) v.play().catch(() => {});
+              else v.pause();
+            }}
+          >
+            {playing ? <Pause size={14} /> : <Play size={14} />}
+            {playing ? 'Pause' : 'Play'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              if (videoRef.current) videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 5);
+            }}
+            title="Back 5 seconds"
+          >
+            <RotateCcw size={13} /> -5s
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              if (videoRef.current) videoRef.current.currentTime = Math.min(duration || Infinity, videoRef.current.currentTime + 5);
+            }}
+            title="Forward 5 seconds"
+          >
+            <RotateCw size={13} /> +5s
+          </button>
+        </div>
+        <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+          {[0.5, 1, 1.25, 1.5, 2].map((rate) => (
+            <button
+              key={rate}
+              type="button"
+              className={`btn btn-sm ${speed === rate ? 'btn-primary' : ''}`}
+              style={{ padding: '3px 8px', fontSize: '0.75rem' }}
+              onClick={() => {
+                setSpeed(rate);
+                if (videoRef.current) videoRef.current.playbackRate = rate;
+              }}
+            >
+              {rate}x
+            </button>
+          ))}
+          <button
+            type="button"
+            className={`btn btn-sm ${loop ? 'btn-primary' : ''}`}
+            style={{ padding: '3px 8px', fontSize: '0.75rem' }}
+            onClick={() => setLoop((l) => !l)}
+            title="Loop playback"
+          >
+            <Repeat size={13} /> Loop
+          </button>
+        </div>
       </div>
 
       {!readOnly && (
