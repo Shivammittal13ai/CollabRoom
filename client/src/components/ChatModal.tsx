@@ -19,6 +19,7 @@ import {
   Mic,
   Paperclip,
   Phone,
+  PhoneMissed,
   Pin,
   Reply,
   Search,
@@ -763,6 +764,39 @@ export function ChatModal({
                 };
 
                 const isHighlighted = highlightedMsgId === m.id;
+
+                if (m.msg_type === 'call') {
+                  const isMissed = /missed|declined/i.test(m.body || '');
+                  return (
+                    <div
+                      key={m.id}
+                      style={{
+                        alignSelf: 'center',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '6px 14px',
+                        borderRadius: 999,
+                        background: 'var(--bg-card)',
+                        border: '1px solid var(--border)',
+                        fontSize: '0.78rem',
+                        color: 'var(--text)',
+                      }}
+                    >
+                      {isMissed ? (
+                        <PhoneMissed size={14} color="#ef4444" />
+                      ) : (
+                        <Phone size={14} color="#22c55e" />
+                      )}
+                      <span>
+                        <strong>{m.sender}</strong> · {m.body}
+                      </span>
+                      <span style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>
+                        {new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </div>
+                  );
+                }
 
                 if (m.msg_type === 'sticker' && parsedSticker) {
                   return (

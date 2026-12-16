@@ -1061,7 +1061,7 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     replyToSender = null,
     replyToBody = null,
   } = req.body || {};
-  const validType = ['text', 'gif', 'sticker', 'image', 'video', 'file', 'audio'].includes(msgType) ? msgType : 'text';
+  const validType = ['text', 'gif', 'sticker', 'image', 'video', 'file', 'audio', 'call'].includes(msgType) ? msgType : 'text';
   if (validType === 'text' && !body?.trim()) {
     return res.status(400).json({ error: 'Message cannot be empty.' });
   }
@@ -1556,6 +1556,9 @@ io.on('connection', (socket) => {
   socket.on('call:invite', ({ roomCode, target, caller, mode }) => {
     const code = (roomCode || '').toUpperCase().trim();
     if (!code || !caller) return;
+    socket.data.inCall = true;
+    socket.data.callMode = mode;
+    socket.data.callTarget = target || null;
     if (mode === 'group') {
       socket.to(code).emit('call:incoming', { caller, mode: 'group', target: null });
     } else if (target) {
@@ -1570,6 +1573,9 @@ io.on('connection', (socket) => {
   socket.on('call:accept', ({ roomCode, target, acceptor, mode }) => {
     const code = (roomCode || '').toUpperCase().trim();
     if (!code || !target || !acceptor) return;
+    socket.data.inCall = true;
+    socket.data.callMode = mode;
+    socket.data.callTarget = target;
     io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:accepted', {
       acceptor,
       mode,
@@ -1579,6 +1585,7 @@ io.on('connection', (socket) => {
   socket.on('call:decline', ({ roomCode, target, decliner }) => {
     const code = (roomCode || '').toUpperCase().trim();
     if (!code || !target) return;
+    socket.data.inCall = false;
     io.to(`user:${code}:${String(target).toLowerCase()}`).emit('call:declined', { decliner });
   });
 
@@ -1602,6 +1609,7 @@ io.on('connection', (socket) => {
 
   socket.on('call:end', ({ roomCode, target, sender, mode }) => {
     const code = (roomCode || '').toUpperCase().trim();
+    socket.data.inCall = false;
     if (!code) return;
     if (mode === 'group') {
       socket.to(code).emit('call:ended', { sender, mode: 'group' });
@@ -1613,6 +1621,17 @@ io.on('connection', (socket) => {
   socket.on('disconnect', () => {
     const code = socket.data.roomCode;
     const memberName = socket.data.memberName;
+    if (code && socket.data.inCall && memberName) {
+      socket.data.inCall = false;
+      if (socket.data.callMode === 'dm' && socket.data.callTarget) {
+        io.to(`user:${code}:${String(socket.data.callTarget).toLowerCase()}`).emit('call:ended', {
+          sender: memberName,
+          mode: 'dm',
+        });
+      } else {
+        socket.to(code).emit('call:ended', { sender: memberName, mode: 'group' });
+      }
+    }
     if (code && roomMembers.has(code)) {
       roomMembers.get(code).delete(socket.id);
       if (roomMembers.get(code).size === 0) roomMembers.delete(code);

@@ -345,7 +345,7 @@ export const api = {
     recipient: string | null,
     auth: AuthContext,
     options?: {
-      msgType?: 'text' | 'gif' | 'sticker' | 'image' | 'video' | 'file' | 'audio';
+      msgType?: 'text' | 'gif' | 'sticker' | 'image' | 'video' | 'file' | 'audio' | 'call';
       mediaUrl?: string;
       replyTo?: { id: string; sender: string; body: string } | null;
     }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Phone, PhoneIncoming, PhoneOff, Volume2 } from 'lucide-react';
+import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
 
 export interface ActiveCallRequest {
@@ -10,6 +11,7 @@ export interface ActiveCallRequest {
 interface VoiceCallOverlayProps {
   roomCode: string;
   memberName: string;
+  auth: AuthContext;
   outgoingCall: ActiveCallRequest | null;
   onClearCall: () => void;
 }
@@ -42,6 +44,7 @@ function playRingtoneBeep() {
 export function VoiceCallOverlay({
   roomCode,
   memberName,
+  auth,
   outgoingCall,
   onClearCall,
 }: VoiceCallOverlayProps) {
@@ -214,9 +217,18 @@ export function VoiceCallOverlay({
 
     const onDeclined = ({ decliner }: { decliner: string }) => {
       setStatusText(`${decliner} declined`);
+      api
+        .sendMessage(
+          roomCode,
+          'Voice call declined',
+          callMode === 'dm' ? callLabel : null,
+          auth,
+          { msgType: 'call' }
+        )
+        .catch(() => {});
       setTimeout(() => {
         if (peersRef.current.size === 0) cleanupAll();
-      }, 1200);
+      }, 1000);
     };
 
     const onOffer = async ({ sender, sdp }: { sender: string; sdp: RTCSessionDescriptionInit }) => {
@@ -261,6 +273,9 @@ export function VoiceCallOverlay({
         peersRef.current.get(key)?.close();
         peersRef.current.delete(key);
         setConnectedPeers((prev) => prev.filter((p) => p.toLowerCase() !== key));
+        if (peersRef.current.size === 0) {
+          cleanupAll();
+        }
       }
     };
 
@@ -327,6 +342,21 @@ export function VoiceCallOverlay({
   }
 
   function hangUp() {
+    const wasConnected = connectedPeers.length > 0;
+    const summary = wasConnected
+      ? `Voice call · ${formatDuration(seconds)}`
+      : 'Missed voice call';
+
+    api
+      .sendMessage(
+        roomCode,
+        summary,
+        callMode === 'dm' ? callLabel : null,
+        auth,
+        { msgType: 'call' }
+      )
+      .catch(() => {});
+
     getSocket().emit('call:end', {
       roomCode,
       target: callMode === 'dm' ? callLabel : null,
@@ -448,3 +478,4 @@ export function VoiceCallOverlay({
     </div>
   );
 }
+

@@ -1193,6 +1193,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
       <VoiceCallOverlay
         roomCode={session.code}
         memberName={session.memberName}
+        auth={auth}
         outgoingCall={outgoingCall}
         onClearCall={() => setOutgoingCall(null)}
       />
