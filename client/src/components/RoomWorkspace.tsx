@@ -57,6 +57,28 @@ import { SlideshowModal } from './SlideshowModal';
 import { ThemeSwitcher } from './ThemeSwitcher';
 import { VoiceCallOverlay, type ActiveCallRequest } from './VoiceCallOverlay';
 
+interface UploadingItem {
+  tempId: string;
+  file: File;
+  kind: MediaKind;
+  previewUrl: string | null;
+  progress: number;
+  status: 'uploading' | 'processing' | 'error';
+  error?: string;
+  folderId: string | null;
+}
+
+function classifyClientFile(file: File): MediaKind {
+  if (file.type.startsWith('image/')) return 'image';
+  if (file.type.startsWith('video/')) return 'video';
+  if (file.type.startsWith('audio/')) return 'audio';
+  const ext = file.name.split('.').pop()?.toLowerCase() || '';
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif'].includes(ext)) return 'image';
+  if (['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v'].includes(ext)) return 'video';
+  if (['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'wma', 'opus'].includes(ext)) return 'audio';
+  return 'file';
+}
+
 interface RoomWorkspaceProps {
   session: SavedSession;
   theme: ThemeId;
@@ -146,6 +168,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
   const [newFolderName, setNewFolderName] = useState('');
   const [showNewFolder, setShowNewFolder] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadingItems, setUploadingItems] = useState<UploadingItem[]>([]);
   const [dragging, setDragging] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -537,27 +560,75 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
 
     setUploading(true);
     setError('');
+
+    const queuedUploads: UploadingItem[] = files.map((file) => {
+      const kind = classifyClientFile(file);
+      const previewUrl = kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : null;
+      return {
+        tempId: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        file,
+        kind,
+        previewUrl,
+        progress: 0,
+        status: 'uploading',
+        folderId: targetFolder,
+      };
+    });
+    setUploadingItems((prev) => [...queuedUploads, ...prev]);
+
     try {
-      await api.uploadFiles(session.code, files, targetFolder, auth);
-    } catch (err) {
-      // Queue on network failure
-      if (!navigator.onLine) {
-        for (const f of files) {
-          await enqueueOfflineUpload({
-            roomCode: session.code,
-            folderId: targetFolder,
-            memberName: session.memberName,
-            passcode: session.passcode,
-            fileName: f.name,
-            mimeType: f.type,
-            blob: f,
-          });
-        }
-        const q = await getOfflineQueue(session.code);
-        setOfflineCount(q.length);
-      } else {
-        setError(err instanceof Error ? err.message : 'Upload failed');
-      }
+      await Promise.all(
+        queuedUploads.map(async (entry) => {
+          try {
+            const uploaded = await api.uploadFileWithProgress(
+              session.code,
+              entry.file,
+              entry.folderId,
+              auth,
+              (pct) => {
+                setUploadingItems((prev) =>
+                  prev.map((u) =>
+                    u.tempId === entry.tempId
+                      ? { ...u, progress: pct, status: pct >= 99 ? 'processing' : 'uploading' }
+                      : u
+                  )
+                );
+              }
+            );
+            setItems((prev) => {
+              const ids = new Set(prev.map((i) => i.id));
+              const fresh = uploaded.filter((u) => !ids.has(u.id));
+              return fresh.length > 0 ? [...fresh, ...prev] : prev;
+            });
+            setUploadingItems((prev) => prev.filter((u) => u.tempId !== entry.tempId));
+            if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+          } catch (err) {
+            if (!navigator.onLine) {
+              await enqueueOfflineUpload({
+                roomCode: session.code,
+                folderId: entry.folderId,
+                memberName: session.memberName,
+                passcode: session.passcode,
+                fileName: entry.file.name,
+                mimeType: entry.file.type,
+                blob: entry.file,
+              });
+              const q = await getOfflineQueue(session.code);
+              setOfflineCount(q.length);
+              setUploadingItems((prev) => prev.filter((u) => u.tempId !== entry.tempId));
+              if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+              showToast('Connection lost: upload queued for offline sync.');
+            } else {
+              const msg = err instanceof Error ? err.message : 'Upload failed';
+              setUploadingItems((prev) =>
+                prev.map((u) =>
+                  u.tempId === entry.tempId ? { ...u, status: 'error', error: msg } : u
+                )
+              );
+            }
+          }
+        })
+      );
     } finally {
       setUploading(false);
     }
@@ -1121,12 +1192,116 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
             </div>
           )}
 
-          {filteredItems.length === 0 ? (
+          {filteredItems.length === 0 && uploadingItems.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '48px 16px', color: 'var(--text-muted)' }}>
               No items match this view yet.
             </div>
           ) : (
             <div className="media-grid">
+              {uploadingItems
+                .filter((u) => {
+                  if (kindFilter !== 'all' && u.kind !== kindFilter) return false;
+                  if (selectedFolder === 'unfiled' && u.folderId) return false;
+                  if (
+                    selectedFolder !== 'all' &&
+                    selectedFolder !== 'unfiled' &&
+                    selectedFolder !== 'pending' &&
+                    selectedFolder !== 'duplicates' &&
+                    u.folderId !== selectedFolder
+                  ) {
+                    return false;
+                  }
+                  return true;
+                })
+                .map((u) => (
+                  <article
+                    key={u.tempId}
+                    className="media-card"
+                    style={{
+                      borderColor: u.status === 'error' ? '#ef4444' : 'var(--accent)',
+                      position: 'relative',
+                    }}
+                  >
+                    <div className="media-thumb" style={{ cursor: 'default' }}>
+                      {u.kind === 'image' && u.previewUrl ? (
+                        <img src={u.previewUrl} alt={u.file.name} style={{ opacity: 0.45, filter: 'blur(1px)' }} />
+                      ) : u.kind === 'video' && u.previewUrl ? (
+                        <video src={u.previewUrl} muted playsInline style={{ opacity: 0.45 }} />
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, color: 'var(--text-muted)', opacity: 0.5 }}>
+                          {u.kind === 'audio' ? <Music size={34} /> : <FileText size={34} />}
+                        </div>
+                      )}
+
+                      <div
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          background: 'rgba(10, 12, 20, 0.55)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 8,
+                          padding: 14,
+                        }}
+                      >
+                        <UploadCloud size={24} color={u.status === 'error' ? '#ef4444' : 'var(--accent-text)'} />
+                        <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#fff', textAlign: 'center' }}>
+                          {u.status === 'error'
+                            ? 'Upload failed'
+                            : u.status === 'processing'
+                              ? 'Finishing upload...'
+                              : `Uploading ${u.progress}%`}
+                        </div>
+                        {u.status !== 'error' ? (
+                          <div
+                            style={{
+                              width: '82%',
+                              height: 6,
+                              borderRadius: 999,
+                              background: 'rgba(255, 255, 255, 0.2)',
+                              overflow: 'hidden',
+                            }}
+                          >
+                            <div
+                              style={{
+                                width: `${Math.max(6, u.progress)}%`,
+                                height: '100%',
+                                background: 'var(--accent)',
+                                transition: 'width 0.2s ease',
+                              }}
+                            />
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            onClick={() => {
+                              if (u.previewUrl) URL.revokeObjectURL(u.previewUrl);
+                              setUploadingItems((prev) => prev.filter((item) => item.tempId !== u.tempId));
+                            }}
+                          >
+                            <X size={12} /> Dismiss
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="card-body">
+                      <div style={{ fontWeight: 600, fontSize: '0.88rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {u.file.name}
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: u.status === 'error' ? '#fca5a5' : 'var(--text-muted)' }}>
+                        {u.status === 'error'
+                          ? u.error
+                          : u.status === 'processing'
+                            ? 'Saving to room...'
+                            : `${Math.round(u.file.size / 1024)} KB · Uploading`}
+                      </div>
+                    </div>
+                  </article>
+                ))}
               {filteredItems.map((item) => (
                 <MediaCard
                   key={item.id}

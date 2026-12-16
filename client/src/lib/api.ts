@@ -200,6 +200,49 @@ export const api = {
     );
   },
 
+  uploadFileWithProgress(
+    code: string,
+    file: File,
+    folderId: string | null,
+    auth: AuthContext,
+    onProgress: (percent: number) => void
+  ): Promise<RoomItem[]> {
+    return new Promise((resolve, reject) => {
+      const formData = new FormData();
+      formData.append('uploadedBy', auth.memberName);
+      if (folderId) formData.append('folderId', folderId);
+      formData.append('files', file);
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `/api/rooms/${encodeURIComponent(code)}/items`);
+      if (auth.passcode) xhr.setRequestHeader('x-room-passcode', auth.passcode);
+      if (auth.memberName) xhr.setRequestHeader('x-member-name', auth.memberName);
+
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && e.total > 0) {
+          onProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+        }
+      };
+
+      xhr.onload = () => {
+        try {
+          const data = JSON.parse(xhr.responseText || '[]');
+          if (xhr.status >= 200 && xhr.status < 300) {
+            onProgress(100);
+            resolve(Array.isArray(data) ? data : [data]);
+          } else {
+            reject(new Error(data?.error || `Upload failed (${xhr.status})`));
+          }
+        } catch {
+          reject(new Error(`Upload failed (${xhr.status})`));
+        }
+      };
+
+      xhr.onerror = () => reject(new Error('Network error while uploading'));
+      xhr.send(formData);
+    });
+  },
+
   cleanDuplicates(code: string, auth: AuthContext) {
     return request<{ removed: number }>(
       `/api/rooms/${encodeURIComponent(code)}/duplicates/clean`,
