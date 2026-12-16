@@ -1014,12 +1014,14 @@ export function ChatModal({
               </div>
             )}
 
-            <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10, paddingRight: 4 }}>
+            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10, paddingRight: 4 }}>
               {visibleMessages.length === 0 && (
                 <div style={{ margin: 'auto', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.86rem' }}>
                   {activeChannel === 'group'
                     ? 'No group messages yet. Send a message, emoji, GIF, sticker, or voice note!'
-                    : `Start a private conversation with ${activeChannel}. Only you two can see this.`}
+                    : activePrivateGroup
+                      ? `No messages in ${activePrivateGroup.name} yet. Only group members and Room Admin can see this.`
+                      : `Start a private conversation with ${activeChannel}. Only you two can see this.`}
                 </div>
               )}
               {visibleMessages.map((m) => {
