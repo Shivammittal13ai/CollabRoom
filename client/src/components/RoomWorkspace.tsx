@@ -26,6 +26,7 @@ import {
   Sparkles,
   Trash2,
   UploadCloud,
+  Users,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -145,6 +146,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
   const [incomingComment, setIncomingComment] = useState<Comment | null>(null);
 
   const [showAdmin, setShowAdmin] = useState(false);
+  const [showMembers, setShowMembers] = useState(false);
   const [roomEditRequests, setRoomEditRequests] = useState<RoomEditRequest[]>([]);
   const [showRoomProfile, setShowRoomProfile] = useState(false);
   const [editRoomName, setEditRoomName] = useState('');
@@ -220,6 +222,42 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
     }
     return Array.from(map.values()).sort((a, b) => Number(b.online) - Number(a.online));
   }, [roomMembers, onlineMembers, session.memberName]);
+
+  const memberLedger = useMemo(() => {
+    const onlineSet = new Set(onlineMembers.map((m) => m.name.toLowerCase()));
+    const map = new Map<
+      string,
+      { name: string; role: MemberRole; online: boolean; avatar?: string | null; isSelf: boolean }
+    >();
+    const me = session.memberName.toLowerCase();
+
+    for (const rm of roomMembers) {
+      const k = rm.member_name.toLowerCase();
+      map.set(k, {
+        name: rm.member_name,
+        role: rm.role,
+        online: onlineSet.has(k),
+        avatar: rm.avatar_url || (k === me ? session.memberAvatar : null),
+        isSelf: k === me,
+      });
+    }
+    for (const om of onlineMembers) {
+      const k = om.name.toLowerCase();
+      if (!map.has(k)) {
+        map.set(k, {
+          name: om.name,
+          role: k === room?.createdBy?.toLowerCase() ? 'admin' : 'editor',
+          online: true,
+          avatar: k === me ? session.memberAvatar : null,
+          isSelf: k === me,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.online !== b.online) return Number(b.online) - Number(a.online);
+      return a.name.localeCompare(b.name);
+    });
+  }, [roomMembers, onlineMembers, session.memberName, session.memberAvatar, room?.createdBy]);
 
   function openMediaFromChat(itemId: string, source: 'mini' | 'full', channel: string) {
     const found = items.find((i) => i.id === itemId);
@@ -866,6 +904,25 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
                 </span>
               </button>
             )}
+          </div>
+        </div>
+
+        <div>
+          <div className="sidebar-section-title">Room</div>
+          <div className="nav-list">
+            <button
+              type="button"
+              className={`nav-item ${showMembers ? 'active' : ''}`}
+              onClick={() => setShowMembers(true)}
+            >
+              <span className="nav-item-left">
+                <Users size={15} />
+                <span>Members</span>
+              </span>
+              <span className="count-pill">
+                {memberLedger.filter((m) => m.online).length}/{memberLedger.length}
+              </span>
+            </button>
           </div>
         </div>
 
@@ -1553,6 +1610,109 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
           onRoomDeleted={() => onRoomDeleted(room.code)}
         />
       )}
+
+      <Modal open={showMembers} onClose={() => setShowMembers(false)} labelledBy="members-ledger-title">
+        <div className="modal-shell" style={{ maxWidth: 440, margin: '0 auto' }}>
+          <div className="modal-header">
+            <h1 id="members-ledger-title" style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Users size={18} color="var(--accent)" /> Members
+              <span className="count-pill">
+                {memberLedger.filter((m) => m.online).length} online · {memberLedger.length} total
+              </span>
+            </h1>
+            <button type="button" className="btn btn-sm" onClick={() => setShowMembers(false)} aria-label="Close">
+              <X size={16} />
+            </button>
+          </div>
+          <div style={{ padding: 14, maxHeight: '62vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {memberLedger.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: 20, color: 'var(--text-muted)', fontSize: '0.84rem' }}>
+                No members found.
+              </div>
+            ) : (
+              memberLedger.map((m) => (
+                <div
+                  key={m.name.toLowerCase()}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '9px 12px',
+                    borderRadius: 12,
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                    <span
+                      className="online-dot"
+                      title={m.online ? 'Online' : 'Offline'}
+                      style={{
+                        background: m.online ? '#22c55e' : '#64748b',
+                        opacity: m.online ? 1 : 0.6,
+                        flexShrink: 0,
+                      }}
+                    />
+                    {m.avatar ? (
+                      <img
+                        src={m.avatar}
+                        alt={m.name}
+                        style={{ width: 30, height: 30, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+                      />
+                    ) : (
+                      <div
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: '50%',
+                          background: 'var(--accent-soft)',
+                          color: 'var(--accent-text)',
+                          fontSize: '0.78rem',
+                          fontWeight: 700,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {m.name.charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: '0.88rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {m.name} {m.isSelf ? '(you)' : ''}
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: m.online ? '#4ade80' : 'var(--text-muted)' }}>
+                        {m.online ? 'Online' : 'Offline'}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    <span className="tag-chip" style={{ textTransform: 'capitalize' }}>
+                      {m.role}
+                    </span>
+                    {!m.isSelf && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ padding: '4px 8px' }}
+                        title={`Message ${m.name}`}
+                        onClick={() => {
+                          setShowMembers(false);
+                          openChatChannel(m.name);
+                        }}
+                      >
+                        <MessageCircle size={13} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </Modal>
 
       <Modal open={showRoomProfile} onClose={() => setShowRoomProfile(false)} labelledBy="room-profile-title">
         <div className="modal-shell" style={{ maxWidth: 440, margin: '0 auto' }}>
