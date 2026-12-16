@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { readSheet } from 'read-excel-file/browser';
 import { FileArchive, FileCode, FileSpreadsheet, FileText, Music, Presentation } from 'lucide-react';
 
@@ -51,6 +53,7 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
     mimeType.includes('powerpoint');
   const isArchive = ['ZIP', 'RAR', '7Z', 'TAR', 'GZ'].includes(ext) || mimeType.includes('zip');
   const isAudio = mimeType.startsWith('audio/') || ['MP3', 'WAV', 'OGG', 'M4A', 'FLAC'].includes(ext);
+  const isMarkdown = ext === 'MD' || ext === 'MDX' || mimeType === 'text/markdown';
   const isText = TEXT_EXTS.has(ext) || mimeType.startsWith('text/');
 
   const [sheetRows, setSheetRows] = useState<string[][] | null>(null);
@@ -62,7 +65,9 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
     const maxRows = mode === 'full' ? 60 : 7;
     const maxCols = mode === 'full' ? 15 : 4;
     const maxCellLen = mode === 'full' ? 48 : 18;
-    const maxTextLen = mode === 'full' ? 8000 : 450;
+    const maxTextLen = isMarkdown
+      ? (mode === 'full' ? 25000 : 1200)
+      : (mode === 'full' ? 8000 : 450);
 
     const formatCell = (cell: unknown) => {
       if (cell == null) return '';
@@ -197,6 +202,55 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
               ))}
             </tbody>
           </table>
+        </div>
+      </div>
+    );
+  }
+
+  // VS Code-style Rendered Markdown Preview (.md / .mdx)
+  if (isMarkdown && textSnippet) {
+    return (
+      <div
+        style={{
+          width: '100%',
+          height: '100%',
+          background: '#0d1117',
+          color: '#e2e8f0',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          style={{
+            background: '#161b22',
+            color: '#a5b4fc',
+            padding: '5px 10px',
+            fontSize: '0.66rem',
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            borderBottom: '1px solid #30363d',
+            flexShrink: 0,
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <FileText size={13} />
+            MARKDOWN PREVIEW
+          </span>
+          <span style={{ opacity: 0.75, fontWeight: 500 }}>{ext}</span>
+        </div>
+        <div
+          className={`md-preview ${mode}`}
+          style={{
+            padding: mode === 'full' ? '14px 18px' : '8px 10px',
+            overflow: mode === 'full' ? 'auto' : 'hidden',
+            flex: 1,
+            minHeight: 0,
+          }}
+        >
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{textSnippet}</ReactMarkdown>
         </div>
       </div>
     );
