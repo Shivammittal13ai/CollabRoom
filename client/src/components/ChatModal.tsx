@@ -1154,8 +1154,12 @@ export function ChatModal({
             {/* Message Info Sub-panel */}
             {infoMsg && (() => {
               const liveInfoMsg = messages.find((m) => m.id === infoMsg.id) || infoMsg;
-              const deliveredList = parseList(liveInfoMsg.delivered_to);
-              const readList = parseList(liveInfoMsg.read_by);
+              const deliveredList = parseList(liveInfoMsg.delivered_to).filter(
+                (n) => n.toLowerCase() !== liveInfoMsg.sender.toLowerCase()
+              );
+              const readList = parseList(liveInfoMsg.read_by).filter(
+                (n) => n.toLowerCase() !== liveInfoMsg.sender.toLowerCase()
+              );
               const readTsMap = parseReadTimestamps(liveInfoMsg.read_timestamps);
               const getReadTime = (name: string) => {
                 const direct = readTsMap[name];
@@ -1163,48 +1167,220 @@ export function ChatModal({
                 const foundKey = Object.keys(readTsMap).find((k) => k.toLowerCase() === name.toLowerCase());
                 return foundKey ? readTsMap[foundKey] : undefined;
               };
+              const getAvatar = (name: string) =>
+                members.find((m) => m.member_name.toLowerCase() === name.toLowerCase())?.avatar_url;
+              const formatInfoTime = (ts: number) => {
+                const d = new Date(ts);
+                const now = new Date();
+                const isToday = d.toDateString() === now.toDateString();
+                const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                return isToday ? `Today, ${time}` : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
+              };
+              const previewText =
+                liveInfoMsg.msg_type === 'sticker'
+                  ? 'Sticker'
+                  : liveInfoMsg.msg_type === 'gif'
+                    ? 'GIF'
+                    : liveInfoMsg.body || liveInfoMsg.msg_type || 'Media';
+
               return (
                 <div
                   onClick={(e) => e.stopPropagation()}
                   style={{
                     marginTop: 8,
-                    padding: 12,
-                    borderRadius: 12,
-                    background: 'var(--bg-card)',
+                    borderRadius: 14,
+                    background: 'var(--bg-elevated)',
                     border: '1px solid var(--border-strong)',
+                    boxShadow: '0 10px 28px rgba(0,0,0,0.35)',
+                    overflow: 'hidden',
                     fontSize: '0.82rem',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 4,
                   }}
                 >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, fontWeight: 600 }}>
-                    <span>Message Info</span>
+                  {/* Header */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '10px 14px',
+                      borderBottom: '1px solid var(--border)',
+                      background: 'var(--bg-card)',
+                      fontWeight: 600,
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <Info size={14} color="var(--accent-text)" />
+                      Message Info
+                    </span>
                     <button type="button" className="btn btn-sm" style={{ padding: '2px 6px' }} onClick={() => setInfoMsg(null)}>
                       <X size={13} />
                     </button>
                   </div>
-                  <div>Sent: {new Date(liveInfoMsg.created_at).toLocaleString()}</div>
-                  <div>Delivered to: {deliveredList.join(', ') || 'Pending'}</div>
-                  <div>
-                    Read by:{' '}
-                    {readList.length === 0 ? (
-                      'Not yet'
-                    ) : (
-                      <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 2, paddingLeft: 8 }}>
-                        {readList.map((reader) => {
-                          const ts = getReadTime(reader);
-                          return (
-                            <div key={reader} style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                              <span style={{ fontWeight: 600 }}>{reader}</span>
-                              <span style={{ color: 'var(--text-muted)', fontSize: '0.76rem' }}>
-                                {ts ? new Date(ts).toLocaleString() : 'Read'}
-                              </span>
-                            </div>
-                          );
-                        })}
+
+                  <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 240, overflowY: 'auto' }}>
+                    {/* Message Preview */}
+                    <div
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 10,
+                        background: 'var(--bg-card)',
+                        borderLeft: '3px solid var(--accent)',
+                        fontSize: '0.78rem',
+                        color: 'var(--text-muted)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      <strong style={{ color: 'var(--text)' }}>{liveInfoMsg.sender}:</strong> {previewText}
+                    </div>
+
+                    {/* Sent Row */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '6px 10px',
+                        borderRadius: 10,
+                        background: 'var(--bg-card)',
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 600 }}>
+                        <Check size={14} color="var(--text-muted)" />
+                        Sent
+                      </span>
+                      <span style={{ color: 'var(--text-muted)', fontSize: '0.76rem' }}>
+                        {formatInfoTime(liveInfoMsg.created_at)}
+                      </span>
+                    </div>
+
+                    {/* Read By Section */}
+                    <div
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 10,
+                        background: 'var(--bg-card)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: 600 }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                          <CheckCheck size={14} color="#38bdf8" strokeWidth={2.4} />
+                          Read by
+                        </span>
+                        {readList.length === 0 && (
+                          <span style={{ color: 'var(--text-muted)', fontWeight: 400, fontSize: '0.76rem' }}>Not read yet</span>
+                        )}
                       </div>
-                    )}
+                      {readList.length > 0 && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 2 }}>
+                          {readList.map((reader) => {
+                            const ts = getReadTime(reader);
+                            const avatar = getAvatar(reader);
+                            return (
+                              <div
+                                key={reader}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 10,
+                                  paddingTop: 4,
+                                  borderTop: '1px solid var(--border)',
+                                }}
+                              >
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 500 }}>
+                                  {avatar ? (
+                                    <img
+                                      src={avatar}
+                                      alt={reader}
+                                      style={{ width: 20, height: 20, borderRadius: '50%', objectFit: 'cover' }}
+                                    />
+                                  ) : (
+                                    <span
+                                      style={{
+                                        width: 20,
+                                        height: 20,
+                                        borderRadius: '50%',
+                                        background: 'var(--accent-soft)',
+                                        color: 'var(--accent-text)',
+                                        fontSize: '0.68rem',
+                                        fontWeight: 700,
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                      }}
+                                    >
+                                      {reader.charAt(0).toUpperCase()}
+                                    </span>
+                                  )}
+                                  {reader}
+                                </span>
+                                <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>
+                                  {ts ? formatInfoTime(ts) : 'Seen'}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Delivered To Section */}
+                    <div
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 10,
+                        background: 'var(--bg-card)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: 600 }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                          <CheckCheck size={14} color="var(--text-muted)" />
+                          Delivered to
+                        </span>
+                        {deliveredList.length === 0 && (
+                          <span style={{ color: 'var(--text-muted)', fontWeight: 400, fontSize: '0.76rem' }}>Pending</span>
+                        )}
+                      </div>
+                      {deliveredList.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, paddingTop: 2 }}>
+                          {deliveredList.map((name) => {
+                            const avatar = getAvatar(name);
+                            return (
+                              <span
+                                key={name}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 5,
+                                  padding: '3px 8px',
+                                  borderRadius: 999,
+                                  background: 'var(--bg-elevated)',
+                                  border: '1px solid var(--border)',
+                                  fontSize: '0.75rem',
+                                }}
+                              >
+                                {avatar && (
+                                  <img
+                                    src={avatar}
+                                    alt={name}
+                                    style={{ width: 15, height: 15, borderRadius: '50%', objectFit: 'cover' }}
+                                  />
+                                )}
+                                {name}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
