@@ -1258,8 +1258,22 @@ export function ChatModal({
                       onClick={() => onSelectChannel(key)}
                       title={`Members: ${g.members.join(', ')}`}
                     >
-                      <span className="nav-item-left" style={{ gap: 6, minWidth: 0 }}>
-                        <Lock size={13} style={{ flexShrink: 0, opacity: 0.85 }} />
+                      <span className="nav-item-left" style={{ gap: 7, minWidth: 0 }}>
+                        <span
+                          style={{
+                            width: 20,
+                            height: 20,
+                            borderRadius: '50%',
+                            background: 'var(--accent-soft)',
+                            color: 'var(--accent-text)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Users size={11} />
+                        </span>
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {g.name}
                         </span>
