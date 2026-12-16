@@ -781,7 +781,7 @@ export function ChatModal({
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <button
                         type="button"
-                        className="btn btn-sm btn-primary"
+                        className="btn btn-sm"
                         onClick={() => mediaInputRef.current?.click()}
                       >
                         <ImageIcon size={15} /> Photo / Video from Device
