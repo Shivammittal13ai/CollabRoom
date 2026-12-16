@@ -1582,6 +1582,68 @@ app.post('/api/rooms/:code/chat-groups/:groupId/members', verifyRoomAccess, asyn
   res.json(payload);
 });
 
+app.delete('/api/rooms/:code/chat-groups/:groupId/members/:memberName', verifyRoomAccess, async (req, res) => {
+  const group = await db.get(
+    'SELECT * FROM chat_groups WHERE id = ? AND room_code = ?',
+    req.params.groupId,
+    req.room.code
+  );
+  if (!group) return res.status(404).json({ error: 'Private group not found.' });
+  const isCreator = String(group.created_by || '').toLowerCase() === String(req.memberName || '').toLowerCase();
+  if (req.memberRole !== 'admin' && !isCreator) {
+    return res.status(403).json({ error: 'Only the group creator or Room Admin can remove members.' });
+  }
+
+  const targetName = decodeURIComponent(String(req.params.memberName || '')).trim();
+  const targetLower = targetName.toLowerCase();
+  if (!targetLower) return res.status(400).json({ error: 'Member name is required.' });
+  if (targetLower === String(group.created_by || '').trim().toLowerCase()) {
+    return res.status(400).json({ error: 'The group creator cannot be removed.' });
+  }
+
+  const existing = parseGroupMembers(group);
+  const removedActual = existing.find((m) => m.trim().toLowerCase() === targetLower);
+  if (!removedActual) {
+    return res.status(404).json({ error: 'Member is not in this private group.' });
+  }
+
+  const updatedMembers = existing.filter((m) => m.trim().toLowerCase() !== targetLower);
+  await db.run(
+    'UPDATE chat_groups SET members = ? WHERE id = ? AND room_code = ?',
+    JSON.stringify(updatedMembers),
+    group.id,
+    req.room.code
+  );
+  await db.run(
+    'DELETE FROM chat_history_access WHERE room_code = ? AND channel = ? AND lower(member_name) = ?',
+    req.room.code,
+    `group:${group.id}`,
+    targetLower
+  );
+
+  const payload = { ...group, members: updatedMembers };
+  const remainingTargets = await getChatGroupTargetNames(req.room.code, payload);
+  let emitter = io;
+  for (const t of remainingTargets) {
+    emitter = emitter.to(`user:${req.room.code}:${t}`);
+  }
+  if (remainingTargets.length > 0) emitter.emit('chat_group:updated', payload);
+
+  // If the removed member is not a Room Admin, remove the group from their sidebar in real time
+  if (!remainingTargets.includes(targetLower)) {
+    io.to(`user:${req.room.code}:${targetLower}`).emit('chat_group:deleted', { id: group.id });
+  }
+
+  await emitSystemChatNotice(
+    req.room.code,
+    `group:${group.id}`,
+    req.memberName,
+    `${req.memberName} removed ${removedActual} from the group`
+  );
+
+  res.json(payload);
+});
+
 app.post('/api/rooms/:code/chat-history/share', verifyRoomAccess, async (req, res) => {
   const channel = String(req.body?.channel || 'group').trim();
   const targetMembers = Array.isArray(req.body?.targetMembers)

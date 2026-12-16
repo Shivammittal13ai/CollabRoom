@@ -36,6 +36,7 @@ import {
   Star,
   Sticker,
   Trash2,
+  UserMinus,
   UserPlus,
   Users,
   Video,
@@ -506,6 +507,17 @@ export function ChatModal({
       setGroupError(err instanceof Error ? err.message : 'Failed to create group');
     } finally {
       setCreatingGroup(false);
+    }
+  }
+
+  async function handleRemoveMemberFromGroup(memberName: string) {
+    if (!activePrivateGroup) return;
+    if (!window.confirm(`Remove ${memberName} from ${activePrivateGroup.name}?`)) return;
+    try {
+      const updated = await api.removeChatGroupMember(roomCode, activePrivateGroup.id, memberName, auth);
+      onChatGroupUpdated?.(updated);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to remove member');
     }
   }
 
@@ -995,6 +1007,25 @@ export function ChatModal({
                       </span>
                     </button>
                   )}
+                  {activePrivateGroup &&
+                    (myRole === 'admin' || activePrivateGroup.created_by.toLowerCase() === auth.memberName.toLowerCase()) && (
+                      <button
+                        type="button"
+                        className="nav-item"
+                        style={{ fontSize: '0.82rem', padding: '7px 10px' }}
+                        onClick={() => {
+                          setShowChatInfoPanel(true);
+                          setShowAddMembersPanel(false);
+                          setShowShareHistoryPanel(false);
+                          setShowHeaderMenu(false);
+                        }}
+                      >
+                        <span className="nav-item-left" style={{ gap: 8 }}>
+                          <UserMinus size={14} />
+                          <span>Remove members</span>
+                        </span>
+                      </button>
+                    )}
                   {(activeChannel === 'group' || Boolean(activePrivateGroup)) && (
                     <button
                       type="button"
@@ -1501,9 +1532,41 @@ export function ChatModal({
                 </div>
                 <div style={{ color: 'var(--text-muted)', fontSize: '0.76rem', display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                   {activePrivateGroup
-                    ? activePrivateGroup.members.map((m) => (
-                        <span key={m} className="count-pill">{m}</span>
-                      ))
+                    ? activePrivateGroup.members.map((m) => {
+                        const canManageMembers =
+                          myRole === 'admin' ||
+                          activePrivateGroup.created_by.toLowerCase() === auth.memberName.toLowerCase();
+                        const isGroupCreator =
+                          m.toLowerCase() === activePrivateGroup.created_by.toLowerCase();
+                        const canRemoveThis = canManageMembers && !isGroupCreator && m.toLowerCase() !== auth.memberName.toLowerCase();
+                        return (
+                          <span
+                            key={m}
+                            className="count-pill"
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                          >
+                            <span>{m}{isGroupCreator ? ' (Creator)' : ''}</span>
+                            {canRemoveThis && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveMemberFromGroup(m)}
+                                title={`Remove ${m} from ${activePrivateGroup.name}`}
+                                style={{
+                                  border: 'none',
+                                  background: 'transparent',
+                                  color: '#f87171',
+                                  cursor: 'pointer',
+                                  padding: 0,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                }}
+                              >
+                                <X size={12} />
+                              </button>
+                            )}
+                          </span>
+                        );
+                      })
                     : activeChannel === 'group'
                       ? members.map((m) => (
                           <span key={m.member_name} className="count-pill">{m.member_name}</span>

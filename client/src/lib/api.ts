@@ -577,6 +577,14 @@ export const api = {
     );
   },
 
+  removeChatGroupMember(code: string, groupId: string, memberName: string, auth: AuthContext) {
+    return request<ChatGroup>(
+      `/api/rooms/${encodeURIComponent(code)}/chat-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberName)}`,
+      { method: 'DELETE' },
+      auth
+    );
+  },
+
   shareChatHistory(
     code: string,
     channel: string,
