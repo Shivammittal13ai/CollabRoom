@@ -3,6 +3,8 @@ import EmojiPicker, { Theme as EmojiTheme, type EmojiClickData } from 'emoji-pic
 import {
   Check,
   CheckCheck,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   FileText,
@@ -181,8 +183,11 @@ export function ChatModal({
   const [replyTo, setReplyTo] = useState<{ id: string; sender: string; body: string } | null>(null);
   const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null);
   const [infoMsg, setInfoMsg] = useState<ChatMessage | null>(null);
+  const [pinnedIdx, setPinnedIdx] = useState(0);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
+  const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const inputRef = useRef<HTMLInputElement>(null);
   const lastTypingEmitRef = useRef(0);
   const mediaInputRef = useRef<HTMLInputElement>(null);
@@ -278,6 +283,19 @@ export function ChatModal({
     () => visibleMessages.filter((m) => Boolean(m.pinned)),
     [visibleMessages]
   );
+
+  const safePinnedIdx = pinnedMessages.length > 0 ? Math.min(pinnedIdx, pinnedMessages.length - 1) : 0;
+  const activePinned = pinnedMessages[safePinnedIdx] || null;
+
+  function jumpToMessage(msgId: string) {
+    const el = messageRefs.current[msgId];
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedMsgId(msgId);
+    setTimeout(() => {
+      setHighlightedMsgId((curr) => (curr === msgId ? null : curr));
+    }, 1600);
+  }
 
   const activeMenuMsg = useMemo(
     () => visibleMessages.find((m) => m.id === menuMsgId) || null,
@@ -633,35 +651,69 @@ export function ChatModal({
               if (menuMsgId) setMenuMsgId(null);
             }}
           >
-            {/* Pinned Message Banner */}
-            {pinnedMessages.length > 0 && (
+            {/* Pinned Message Banner (supports multiple pinned messages + click to jump) */}
+            {activePinned && (
               <div
+                onClick={() => jumpToMessage(activePinned.id)}
+                title="Click to jump to pinned message"
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: 8,
-                  padding: '6px 10px',
+                  padding: '7px 10px',
                   marginBottom: 8,
                   borderRadius: 9,
                   background: 'var(--accent-soft)',
                   border: '1px solid var(--accent)',
                   fontSize: '0.78rem',
+                  cursor: 'pointer',
                 }}
               >
-                <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
                   <Pin size={13} color="var(--accent)" />
-                  <strong>{pinnedMessages[pinnedMessages.length - 1].sender}:</strong>
-                  <span>{pinnedMessages[pinnedMessages.length - 1].body}</span>
+                  {pinnedMessages.length > 1 && (
+                    <span className="count-pill" style={{ fontSize: '0.68rem', padding: '1px 6px' }}>
+                      {safePinnedIdx + 1}/{pinnedMessages.length}
+                    </span>
+                  )}
+                  <strong>{activePinned.sender}:</strong>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {activePinned.body || activePinned.msg_type || 'Media'}
+                  </span>
                 </span>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ padding: '2px 6px', fontSize: '0.7rem' }}
-                  onClick={() => api.togglePinMessage(roomCode, pinnedMessages[pinnedMessages.length - 1].id, auth)}
-                >
-                  Unpin
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }} onClick={(e) => e.stopPropagation()}>
+                  {pinnedMessages.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ padding: '2px 5px' }}
+                        title="Previous pinned message"
+                        onClick={() => setPinnedIdx((i) => (i - 1 + pinnedMessages.length) % pinnedMessages.length)}
+                      >
+                        <ChevronLeft size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ padding: '2px 5px' }}
+                        title="Next pinned message"
+                        onClick={() => setPinnedIdx((i) => (i + 1) % pinnedMessages.length)}
+                      >
+                        <ChevronRight size={13} />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ padding: '2px 7px', fontSize: '0.7rem' }}
+                    onClick={() => api.togglePinMessage(roomCode, activePinned.id, auth)}
+                  >
+                    Unpin
+                  </button>
+                </div>
               </div>
             )}
 
@@ -690,10 +742,13 @@ export function ChatModal({
                   setMenuMsgId((curr) => (curr === m.id ? null : m.id));
                 };
 
+                const isHighlighted = highlightedMsgId === m.id;
+
                 if (m.msg_type === 'sticker' && parsedSticker) {
                   return (
                     <div
                       key={m.id}
+                      ref={(el) => { messageRefs.current[m.id] = el; }}
                       onClick={openContextMenu}
                       onContextMenu={openContextMenu}
                       style={{
@@ -702,6 +757,9 @@ export function ChatModal({
                         flexDirection: 'column',
                         alignItems: isMe ? 'flex-end' : 'flex-start',
                         cursor: 'pointer',
+                        borderRadius: 18,
+                        boxShadow: isHighlighted ? '0 0 0 3px #f59e0b' : undefined,
+                        transition: 'box-shadow 0.25s ease',
                       }}
                     >
                       {!isMe && (
@@ -745,6 +803,7 @@ export function ChatModal({
                 return (
                   <div
                     key={m.id}
+                    ref={(el) => { messageRefs.current[m.id] = el; }}
                     onClick={openContextMenu}
                     onContextMenu={openContextMenu}
                     style={{
@@ -754,6 +813,9 @@ export function ChatModal({
                       flexDirection: 'column',
                       alignItems: isMe ? 'flex-end' : 'flex-start',
                       cursor: 'pointer',
+                      borderRadius: 12,
+                      boxShadow: isHighlighted ? '0 0 0 3px #f59e0b' : undefined,
+                      transition: 'box-shadow 0.25s ease',
                     }}
                   >
                     <div
