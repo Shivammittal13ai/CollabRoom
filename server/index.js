@@ -1077,27 +1077,57 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
 });
 
 const CURATED_GIFS = [
-  { id: 'party', title: 'Party Celebration', url: 'https://media.giphy.com/media/26tOZ42Mg6pbTUPHW/giphy.gif' },
-  { id: 'clap', title: 'Clapping Applause', url: 'https://media.giphy.com/media/l3q2XhfQ8oCkm1Ts4/giphy.gif' },
-  { id: 'fire', title: 'Fire Lit', url: 'https://media.giphy.com/media/3o7abKhOpu0NwenH3O/giphy.gif' },
-  { id: 'laugh', title: 'Laughing LOL', url: 'https://media.giphy.com/media/10JhviFuU2gWD6/giphy.gif' },
-  { id: 'love', title: 'Heart Love', url: 'https://media.giphy.com/media/l4pTdcifPZLpDjL1e/giphy.gif' },
-  { id: 'thumbs', title: 'Thumbs Up Nice', url: 'https://media.giphy.com/media/111ebonMs90YLu/giphy.gif' },
-  { id: 'wow', title: 'Mind Blown Wow', url: 'https://media.giphy.com/media/xT0xeJpnrWC4XWblEk/giphy.gif' },
-  { id: 'dance', title: 'Happy Dance', url: 'https://media.giphy.com/media/blSTtZehjAZ8I/giphy.gif' },
-  { id: 'cat', title: 'Cute Cat Hi', url: 'https://media.giphy.com/media/JIX9t2j0ZTN9S/giphy.gif' },
-  { id: 'travel', title: 'Road Trip Vacation', url: 'https://media.giphy.com/media/3o6Zt481isNVuQI1l6/giphy.gif' },
-  { id: 'cool', title: 'Deal With It Cool', url: 'https://media.giphy.com/media/62PP2yEIAZF6g/giphy.gif' },
-  { id: 'bye', title: 'Wave Goodbye', url: 'https://media.giphy.com/media/l0MYAs5E2oIDCq9So/giphy.gif' },
+  { id: 'hi', title: 'Hello Hi Wave', url: 'https://media.giphy.com/media/Cmr1OMJ2FN0B2/giphy.gif' },
+  { id: 'party', title: 'Party Celebration Confetti', url: 'https://media.giphy.com/media/26tOZ42Mg6pbTUPHW/giphy.gif' },
+  { id: 'clap', title: 'Clapping Applause Bravo', url: 'https://media.giphy.com/media/l3q2XhfQ8oCkm1Ts4/giphy.gif' },
+  { id: 'fire', title: 'Fire Lit Awesome', url: 'https://media.giphy.com/media/3o7abKhOpu0NwenH3O/giphy.gif' },
+  { id: 'laugh', title: 'Laughing LOL Haha', url: 'https://media.giphy.com/media/10JhviFuU2gWD6/giphy.gif' },
+  { id: 'rofl', title: 'Funny Laughing Tears', url: 'https://media.giphy.com/media/ZqlvCTNHpqrio/giphy.gif' },
+  { id: 'love', title: 'Heart Love Kiss', url: 'https://media.giphy.com/media/l4pTdcifPZLpDjL1e/giphy.gif' },
+  { id: 'hug', title: 'Warm Hug Love', url: 'https://media.giphy.com/media/3M4NpbLCTxBqU/giphy.gif' },
+  { id: 'thumbs', title: 'Thumbs Up Yes Nice', url: 'https://media.giphy.com/media/111ebonMs90YLu/giphy.gif' },
+  { id: 'yes', title: 'Yes Agreed Nod', url: 'https://media.giphy.com/media/3ohzdIuqJoo8QdKlnW/giphy.gif' },
+  { id: 'no', title: 'No Nope Shake', url: 'https://media.giphy.com/media/vyTnNTrs3wqQ0UIvwE/giphy.gif' },
+  { id: 'wow', title: 'Mind Blown Wow Shocked', url: 'https://media.giphy.com/media/xT0xeJpnrWC4XWblEk/giphy.gif' },
+  { id: 'omg', title: 'OMG Surprised Wow', url: 'https://media.giphy.com/media/5VKbvrjxpVJCM/giphy.gif' },
+  { id: 'dance', title: 'Happy Dance Excited', url: 'https://media.giphy.com/media/blSTtZehjAZ8I/giphy.gif' },
+  { id: 'cat', title: 'Cute Cat Typing Work', url: 'https://media.giphy.com/media/JIX9t2j0ZTN9S/giphy.gif' },
+  { id: 'travel', title: 'Road Trip Vacation Car', url: 'https://media.giphy.com/media/3o6Zt481isNVuQI1l6/giphy.gif' },
+  { id: 'cool', title: 'Deal With It Cool Sunglasses', url: 'https://media.giphy.com/media/62PP2yEIAZF6g/giphy.gif' },
+  { id: 'bye', title: 'Wave Goodbye See Ya', url: 'https://media.giphy.com/media/l0MYAs5E2oIDCq9So/giphy.gif' },
+  { id: 'thanks', title: 'Thank You Grateful', url: 'https://media.giphy.com/media/3oEdva9BUHPIs2SkGk/giphy.gif' },
+  { id: 'sad', title: 'Sad Crying Please', url: 'https://media.giphy.com/media/OPU6wzx8JrHna/giphy.gif' },
+  { id: 'popcorn', title: 'Watching Popcorn Drama', url: 'https://media.giphy.com/media/NipFetnQOuKhW/giphy.gif' },
+  { id: 'cheers', title: 'Cheers Toast Celebrate', url: 'https://media.giphy.com/media/g9582DNuQppxC/giphy.gif' },
+  { id: 'think', title: 'Thinking Hmm', url: 'https://media.giphy.com/media/a5viI92PAF89q/giphy.gif' },
+  { id: 'gm', title: 'Good Morning Coffee', url: 'https://media.giphy.com/media/3o6vXWzHtGfMR3XoXu/giphy.gif' },
 ];
 
 app.get('/api/gifs', async (req, res) => {
   const q = String(req.query.q || '').trim();
+  if (process.env.TENOR_API_KEY) {
+    try {
+      const endpoint = q
+        ? `https://tenor.googleapis.com/v2/search?key=${process.env.TENOR_API_KEY}&q=${encodeURIComponent(q)}&limit=20&media_filter=tinygif`
+        : `https://tenor.googleapis.com/v2/featured?key=${process.env.TENOR_API_KEY}&limit=20&media_filter=tinygif`;
+      const r = await fetch(endpoint);
+      if (r.ok) {
+        const json = await r.json();
+        const mapped = (json.results || []).map((g) => ({
+          id: g.id,
+          title: g.content_description || 'GIF',
+          url: g.media_formats?.tinygif?.url || g.media_formats?.gif?.url,
+        })).filter((g) => Boolean(g.url));
+        if (mapped.length > 0) return res.json(mapped);
+      }
+    } catch {}
+  }
+
   if (process.env.GIPHY_API_KEY) {
     try {
       const endpoint = q
-        ? `https://api.giphy.com/v1/gifs/search?api_key=${process.env.GIPHY_API_KEY}&q=${encodeURIComponent(q)}&limit=18&rating=pg`
-        : `https://api.giphy.com/v1/gifs/trending?api_key=${process.env.GIPHY_API_KEY}&limit=18&rating=pg`;
+        ? `https://api.giphy.com/v1/gifs/search?api_key=${process.env.GIPHY_API_KEY}&q=${encodeURIComponent(q)}&limit=20&rating=pg`
+        : `https://api.giphy.com/v1/gifs/trending?api_key=${process.env.GIPHY_API_KEY}&limit=20&rating=pg`;
       const r = await fetch(endpoint);
       if (r.ok) {
         const json = await r.json();

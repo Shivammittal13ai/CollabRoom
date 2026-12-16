@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Hash, Lock, MessageCircle, Search, Send, Smile, Sticker, Users, X, Film } from 'lucide-react';
+import EmojiPicker, { Theme as EmojiTheme, type EmojiClickData } from 'emoji-picker-react';
+import { Film, Hash, Lock, MessageCircle, Search, Send, Smile, Sticker, Users, X } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
 import type { ChatMessage, PresenceMember, RoomMember } from '../types';
@@ -18,26 +19,73 @@ interface ChatModalProps {
   onSelectChannel: (channel: string) => void;
 }
 
-const EMOJI_GROUPS = [
-  { label: 'Smileys', items: ['😀', '😂', '🥹', '😍', '🤩', '😎', '🥳', '🤔', '😭', '🤯', '🙏', '🔥'] },
-  { label: 'Reactions', items: ['❤️', '💯', '👏', '👍', '🙌', '✨', '🎉', '🚀', '👀', '🫶', '🫡', '🤝'] },
-  { label: 'Trips & Media', items: ['📸', '🎥', '🌴', '🏖️', '⛰️', '✈️', '🚗', '🍕', '☕', '🌅', '🎶', '🎁'] },
+interface StickerItem {
+  id: string;
+  emoji: string;
+  label: string;
+  bg: string;
+}
+
+const STICKER_PACKS: Array<{ name: string; icon: string; items: StickerItem[] }> = [
+  {
+    name: 'Reactions',
+    icon: '🔥',
+    items: [
+      { id: 'letsgo', emoji: '🚀', label: "LET'S GO!", bg: 'linear-gradient(135deg, #6366f1, #8b5cf6)' },
+      { id: 'fire', emoji: '🔥', label: 'SO FIRE!', bg: 'linear-gradient(135deg, #f97316, #ef4444)' },
+      { id: 'love', emoji: '😍', label: 'LOVE IT', bg: 'linear-gradient(135deg, #ec4899, #f43f5e)' },
+      { id: 'lol', emoji: '🤣', label: 'HAHA LOL', bg: 'linear-gradient(135deg, #eab308, #f59e0b)' },
+      { id: 'omg', emoji: '🤯', label: 'MIND BLOWN', bg: 'linear-gradient(135deg, #6366f1, #06b6d4)' },
+      { id: 'clap', emoji: '👏', label: 'BRAVO!', bg: 'linear-gradient(135deg, #10b981, #059669)' },
+      { id: 'hundred', emoji: '💯', label: '100% TRUE', bg: 'linear-gradient(135deg, #ef4444, #dc2626)' },
+      { id: 'heart', emoji: '🫶', label: 'THANK YOU', bg: 'linear-gradient(135deg, #f43f5e, #fb7185)' },
+    ],
+  },
+  {
+    name: 'Mood & Fun',
+    icon: '😎',
+    items: [
+      { id: 'chill', emoji: '😎', label: 'CHILLIN', bg: 'linear-gradient(135deg, #3b82f6, #6366f1)' },
+      { id: 'sleepy', emoji: '😴', label: 'GOOD NIGHT', bg: 'linear-gradient(135deg, #312e81, #4f46e5)' },
+      { id: 'coffee', emoji: '☕', label: 'MORNING!', bg: 'linear-gradient(135deg, #92400e, #d97706)' },
+      { id: 'cry', emoji: '😭', label: 'NO WAYY', bg: 'linear-gradient(135deg, #0ea5e9, #2563eb)' },
+      { id: 'shh', emoji: '🤫', label: 'TOP SECRET', bg: 'linear-gradient(135deg, #475569, #1e293b)' },
+      { id: 'salute', emoji: '🫡', label: 'YES BOSS', bg: 'linear-gradient(135deg, #16a34a, #15803d)' },
+      { id: 'hug', emoji: '🤗', label: 'BIG HUG', bg: 'linear-gradient(135deg, #f59e0b, #ea580c)' },
+      { id: 'eyes', emoji: '👀', label: 'WATCHING', bg: 'linear-gradient(135deg, #7c3aed, #6d28d9)' },
+    ],
+  },
+  {
+    name: 'Trip & Party',
+    icon: '🥳',
+    items: [
+      { id: 'trip', emoji: '🌴', label: 'TRIP TIME', bg: 'linear-gradient(135deg, #06b6d4, #3b82f6)' },
+      { id: 'party', emoji: '🥳', label: 'PARTY!', bg: 'linear-gradient(135deg, #a855f7, #ec4899)' },
+      { id: 'cheers', emoji: '🥂', label: 'CHEERS!', bg: 'linear-gradient(135deg, #f59e0b, #fbbf24)' },
+      { id: 'snap', emoji: '📸', label: 'NICE SHOT', bg: 'linear-gradient(135deg, #14b8a6, #0ea5e9)' },
+      { id: 'flight', emoji: '✈️', label: 'ON MY WAY', bg: 'linear-gradient(135deg, #0284c7, #6366f1)' },
+      { id: 'food', emoji: '🍕', label: 'FOOD TIME', bg: 'linear-gradient(135deg, #ea580c, #dc2626)' },
+      { id: 'music', emoji: '🎶', label: 'VIBES!', bg: 'linear-gradient(135deg, #8b5cf6, #d946ef)' },
+      { id: 'sunset', emoji: '🌅', label: 'GOLDEN HR', bg: 'linear-gradient(135deg, #f97316, #db2777)' },
+    ],
+  },
+  {
+    name: 'Work & Team',
+    icon: '✅',
+    items: [
+      { id: 'approved', emoji: '✅', label: 'APPROVED', bg: 'linear-gradient(135deg, #22c55e, #10b981)' },
+      { id: 'gg', emoji: '🏆', label: 'GREAT JOB', bg: 'linear-gradient(135deg, #eab308, #ca8a04)' },
+      { id: 'idea', emoji: '💡', label: 'BRILLIANT', bg: 'linear-gradient(135deg, #f59e0b, #f97316)' },
+      { id: 'fix', emoji: '🛠️', label: 'ON IT!', bg: 'linear-gradient(135deg, #64748b, #334155)' },
+      { id: 'upload', emoji: '📤', label: 'UPLOADED', bg: 'linear-gradient(135deg, #4f46e5, #6366f1)' },
+      { id: 'deadline', emoji: '⏰', label: 'HURRY UP', bg: 'linear-gradient(135deg, #dc2626, #b91c1c)' },
+      { id: 'star', emoji: '⭐', label: 'STAR PICK', bg: 'linear-gradient(135deg, #f59e0b, #eab308)' },
+      { id: 'deal', emoji: '🤝', label: 'DEAL DONE', bg: 'linear-gradient(135deg, #0d9488, #059669)' },
+    ],
+  },
 ];
 
-const STICKER_PACK = [
-  { id: 'letsgo', emoji: '🚀', label: "LET'S GO!", bg: 'linear-gradient(135deg, #6366f1, #8b5cf6)' },
-  { id: 'fire', emoji: '🔥', label: 'SO FIRE!', bg: 'linear-gradient(135deg, #f97316, #ef4444)' },
-  { id: 'love', emoji: '😍', label: 'LOVE IT', bg: 'linear-gradient(135deg, #ec4899, #f43f5e)' },
-  { id: 'lol', emoji: '🤣', label: 'HAHA LOL', bg: 'linear-gradient(135deg, #eab308, #f59e0b)' },
-  { id: 'approved', emoji: '✅', label: 'APPROVED', bg: 'linear-gradient(135deg, #22c55e, #10b981)' },
-  { id: 'trip', emoji: '🌴', label: 'TRIP TIME', bg: 'linear-gradient(135deg, #06b6d4, #3b82f6)' },
-  { id: 'party', emoji: '🥳', label: 'PARTY!', bg: 'linear-gradient(135deg, #a855f7, #ec4899)' },
-  { id: 'omg', emoji: '🤯', label: 'MIND BLOWN', bg: 'linear-gradient(135deg, #6366f1, #06b6d4)' },
-  { id: 'cheers', emoji: '🥂', label: 'CHEERS!', bg: 'linear-gradient(135deg, #f59e0b, #fbbf24)' },
-  { id: 'chill', emoji: '😎', label: 'CHILLIN', bg: 'linear-gradient(135deg, #3b82f6, #6366f1)' },
-  { id: 'snap', emoji: '📸', label: 'NICE SHOT', bg: 'linear-gradient(135deg, #14b8a6, #0ea5e9)' },
-  { id: 'heart', emoji: '🫶', label: 'THANK YOU', bg: 'linear-gradient(135deg, #f43f5e, #fb7185)' },
-];
+const GIF_QUICK_TAGS = ['Trending', 'Hello', 'Laugh', 'Love', 'Party', 'Yes', 'Wow', 'Thanks'];
 
 export function ChatModal({
   open,
@@ -55,11 +103,14 @@ export function ChatModal({
   const [sending, setSending] = useState(false);
   const [typingUser, setTypingUser] = useState<string | null>(null);
   const [pickerTab, setPickerTab] = useState<'none' | 'emoji' | 'gif' | 'sticker'>('none');
+  const [stickerPackIdx, setStickerPackIdx] = useState(0);
   const [gifQuery, setGifQuery] = useState('');
   const [gifs, setGifs] = useState<Array<{ id: string; title: string; url: string }>>([]);
   const [customGifUrl, setCustomGifUrl] = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastTypingEmitRef = useRef(0);
+
+  const isLightTheme = document.documentElement.getAttribute('data-theme') === 'gallery';
 
   const onlineSet = useMemo(
     () => new Set(onlineMembers.map((m) => m.name.toLowerCase())),
@@ -171,7 +222,7 @@ export function ChatModal({
     }
   }
 
-  async function handleSendSticker(sticker: (typeof STICKER_PACK)[number]) {
+  async function handleSendSticker(sticker: StickerItem) {
     if (sending) return;
     setPickerTab('none');
     setSending(true);
@@ -207,7 +258,7 @@ export function ChatModal({
 
   return (
     <Modal open={open} onClose={onClose} labelledBy="chat-modal-title">
-      <div className="modal-shell" style={{ height: '84vh' }}>
+      <div className="modal-shell" style={{ height: '86vh' }}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <MessageCircle size={18} color="var(--accent)" />
@@ -289,7 +340,7 @@ export function ChatModal({
             </div>
           </div>
 
-          {/* Right: Messages + Emoji/GIF/Sticker Picker */}
+          {/* Right: Messages + Full WhatsApp-style Emoji/GIF/Sticker Picker */}
           <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, position: 'relative' }}>
             <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, paddingRight: 4 }}>
               {visibleMessages.length === 0 && (
@@ -301,7 +352,7 @@ export function ChatModal({
               )}
               {visibleMessages.map((m) => {
                 const isMe = m.sender.toLowerCase() === auth.memberName.toLowerCase();
-                let parsedSticker: (typeof STICKER_PACK)[number] | null = null;
+                let parsedSticker: StickerItem | null = null;
                 if (m.msg_type === 'sticker' && m.media_url) {
                   try { parsedSticker = JSON.parse(m.media_url); } catch {}
                 }
@@ -332,7 +383,7 @@ export function ChatModal({
                           color: '#fff',
                         }}
                       >
-                        <div style={{ fontSize: '2.5rem', lineHeight: 1.1 }}>{parsedSticker.emoji}</div>
+                        <div style={{ fontSize: '2.6rem', lineHeight: 1.1 }}>{parsedSticker.emoji}</div>
                         <div style={{ fontSize: '0.72rem', fontWeight: 800, letterSpacing: '0.06em', marginTop: 4 }}>
                           {parsedSticker.label}
                         </div>
@@ -387,60 +438,52 @@ export function ChatModal({
               </div>
             )}
 
-            {/* Emoji / GIF / Sticker Tray */}
+            {/* Unified WhatsApp-style Emoji / GIF / Sticker Tray */}
             {pickerTab !== 'none' && (
               <div
                 style={{
                   marginTop: 8,
-                  padding: 12,
                   borderRadius: 12,
                   background: 'var(--bg-card)',
                   border: '1px solid var(--border-strong)',
-                  maxHeight: 230,
-                  overflowY: 'auto',
+                  overflow: 'hidden',
                 }}
               >
                 {pickerTab === 'emoji' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {EMOJI_GROUPS.map((g) => (
-                      <div key={g.label}>
-                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginBottom: 4 }}>{g.label}</div>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                          {g.items.map((em) => (
-                            <button
-                              key={em}
-                              type="button"
-                              onClick={() => setText((t) => `${t}${em}`)}
-                              style={{
-                                background: 'var(--bg-hover)',
-                                border: '1px solid var(--border)',
-                                borderRadius: 8,
-                                fontSize: '1.25rem',
-                                padding: '4px 8px',
-                              }}
-                            >
-                              {em}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                  <EmojiPicker
+                    theme={isLightTheme ? EmojiTheme.LIGHT : EmojiTheme.DARK}
+                    width="100%"
+                    height={310}
+                    searchPlaceHolder="Search all emojis..."
+                    previewConfig={{ showPreview: false }}
+                    onEmojiClick={(data: EmojiClickData) => setText((t) => `${t}${data.emoji}`)}
+                  />
                 )}
 
                 {pickerTab === 'gif' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <div className="search-box" style={{ maxWidth: 'none' }}>
-                        <Search size={14} />
-                        <input
-                          className="input"
-                          style={{ padding: '6px 10px 6px 32px', fontSize: '0.82rem' }}
-                          placeholder="Search GIFs (party, fire, love, wow, travel...)"
-                          value={gifQuery}
-                          onChange={(e) => setGifQuery(e.target.value)}
-                        />
-                      </div>
+                  <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 300, overflowY: 'auto' }}>
+                    <div className="search-box" style={{ maxWidth: 'none' }}>
+                      <Search size={14} />
+                      <input
+                        className="input"
+                        style={{ padding: '6px 10px 6px 32px', fontSize: '0.82rem' }}
+                        placeholder="Search GIFs (hello, laugh, love, party, yes, wow...)"
+                        value={gifQuery}
+                        onChange={(e) => setGifQuery(e.target.value)}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                      {GIF_QUICK_TAGS.map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          className={`btn btn-sm ${(gifQuery === '' && tag === 'Trending') || gifQuery.toLowerCase() === tag.toLowerCase() ? 'btn-primary' : ''}`}
+                          style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+                          onClick={() => setGifQuery(tag === 'Trending' ? '' : tag)}
+                        >
+                          {tag}
+                        </button>
+                      ))}
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(95px, 1fr))', gap: 6 }}>
                       {gifs.map((g) => (
@@ -455,7 +498,7 @@ export function ChatModal({
                             borderRadius: 8,
                             overflow: 'hidden',
                             background: '#000',
-                            height: 72,
+                            height: 74,
                           }}
                         >
                           <img src={g.url} alt={g.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -483,25 +526,40 @@ export function ChatModal({
                 )}
 
                 {pickerTab === 'sticker' && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(92px, 1fr))', gap: 8 }}>
-                    {STICKER_PACK.map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => handleSendSticker(s)}
-                        style={{
-                          background: s.bg,
-                          border: 'none',
-                          borderRadius: 12,
-                          padding: '8px 6px',
-                          color: '#fff',
-                          textAlign: 'center',
-                        }}
-                      >
-                        <div style={{ fontSize: '1.75rem', lineHeight: 1.1 }}>{s.emoji}</div>
-                        <div style={{ fontSize: '0.64rem', fontWeight: 800, marginTop: 3 }}>{s.label}</div>
-                      </button>
-                    ))}
+                  <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 300, overflowY: 'auto' }}>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {STICKER_PACKS.map((pack, idx) => (
+                        <button
+                          key={pack.name}
+                          type="button"
+                          className={`btn btn-sm ${stickerPackIdx === idx ? 'btn-primary' : ''}`}
+                          style={{ padding: '4px 9px', fontSize: '0.76rem' }}
+                          onClick={() => setStickerPackIdx(idx)}
+                        >
+                          {pack.icon} {pack.name}
+                        </button>
+                      ))}
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(90px, 1fr))', gap: 8 }}>
+                      {STICKER_PACKS[stickerPackIdx].items.map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => handleSendSticker(s)}
+                          style={{
+                            background: s.bg,
+                            border: 'none',
+                            borderRadius: 12,
+                            padding: '8px 6px',
+                            color: '#fff',
+                            textAlign: 'center',
+                          }}
+                        >
+                          <div style={{ fontSize: '1.75rem', lineHeight: 1.1 }}>{s.emoji}</div>
+                          <div style={{ fontSize: '0.64rem', fontWeight: 800, marginTop: 3 }}>{s.label}</div>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
@@ -512,7 +570,7 @@ export function ChatModal({
                 type="button"
                 className={`btn btn-sm ${pickerTab === 'emoji' ? 'btn-primary' : ''}`}
                 onClick={() => togglePicker('emoji')}
-                title="Emojis"
+                title="All Emojis"
               >
                 <Smile size={15} />
               </button>

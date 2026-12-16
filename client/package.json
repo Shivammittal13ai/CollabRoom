@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "emoji-picker-react": "^5.2.0",
     "lucide-react": "^0.475.0",
     "pdfjs-dist": "^6.5.438",
     "picsroom": "file:..",
