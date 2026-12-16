@@ -14,6 +14,7 @@ Live Demo: `https://collabroom-gxa2.onrender.com`
 - **Expiring & Usage-Limited Invite Links**: Admins can generate invite URLs with custom role, expiration hours, and max uses.
 - **Moderation Queue**: Optional Admin approval before uploaded items become visible to the room.
 - **Room Rename & Photo Approval**: Any member can propose a room rename or photo update; non-admin changes require Admin approval.
+- **Room Sleep Mode & Waiting Lobby**: Admins can pause a room with **Sleep Mode** (blocking all non-admin actions and holding joiners in a live Waiting Lobby); when the Admin wakes the room, waiting members automatically enter.
 - **Members Ledger**: Sidebar **Members** popup showing all room members with live Online (green) / Offline (grey) status, roles, and one-click Private DM.
 - **Admin-Only Room Deletion**: Only the room Admin/Creator can permanently delete a room, automatically removing it for all members.
 
@@ -123,3 +124,4 @@ npm --prefix client run dev
    - **Start Command**: `npm --prefix server start`
 3. Add environment variables (`DATABASE_URL`, `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `GEMINI_API_KEY`) in Render.
 4. Enable Auto-Deploy on `main`.
+
