@@ -60,6 +60,7 @@ export function VoiceCallOverlay({
   const [screenSharing, setScreenSharing] = useState(false);
   const [screenAllowedPeers, setScreenAllowedPeers] = useState<string[]>([]);
   const [isFullScreen, setIsFullScreen] = useState(false);
+  const [focusedVideo, setFocusedVideo] = useState<'self' | string | null>(null);
   const [seconds, setSeconds] = useState(0);
   const [statusText, setStatusText] = useState('');
 
@@ -114,11 +115,19 @@ export function VoiceCallOverlay({
     return stream;
   }
 
+  const setLocalVideoEl = (el: HTMLVideoElement | null) => {
+    localVideoRef.current = el;
+    const activeStream = screenStreamRef.current || localStreamRef.current;
+    if (el && activeStream && el.srcObject !== activeStream) {
+      el.srcObject = activeStream;
+    }
+  };
+
   useEffect(() => {
     if (inCall && callType === 'video' && localVideoRef.current && localStreamRef.current) {
-      localVideoRef.current.srcObject = localStreamRef.current;
+      localVideoRef.current.srcObject = screenStreamRef.current || localStreamRef.current;
     }
-  }, [inCall, callType]);
+  }, [inCall, callType, focusedVideo]);
 
   function cleanupAll() {
     if (timerRef.current) clearInterval(timerRef.current);
@@ -154,6 +163,7 @@ export function VoiceCallOverlay({
     setScreenSharing(false);
     setScreenAllowedPeers([]);
     setIsFullScreen(false);
+    setFocusedVideo(null);
     setCallType('audio');
     setStatusText('');
     callMetaRef.current = { mode: 'dm', label: '', callType: 'audio', accepted: false, seconds: 0 };
@@ -653,55 +663,59 @@ export function VoiceCallOverlay({
 
       {inCall && (
         <>
-          {callType === 'video' && (
-            <div
-              style={{
-                position: 'relative',
-                borderRadius: 12,
-                overflow: 'hidden',
-                background: '#090b10',
-                border: '1px solid var(--border)',
-                minHeight: fullScreenActive ? 0 : 200,
-                flex: fullScreenActive ? 1 : undefined,
-                display: 'grid',
-                gridTemplateColumns: remoteStreams.length > 1 ? 'repeat(2, 1fr)' : '1fr',
-                gap: 4,
-              }}
-            >
-              {remoteStreams.length === 0 ? (
-                <div
-                  style={{
-                    height: fullScreenActive ? '100%' : 200,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: 'var(--text-muted)',
-                    fontSize: '0.84rem',
-                  }}
-                >
-                  {statusText || 'Calling...'}
-                </div>
-              ) : (
-                remoteStreams.map((rp) => (
+          {callType === 'video' && (() => {
+            const isSelfMain = focusedVideo === 'self';
+            const pinnedPeer =
+              focusedVideo && focusedVideo !== 'self'
+                ? remoteStreams.find((r) => r.peerName.toLowerCase() === focusedVideo.toLowerCase()) || null
+                : null;
+            const mainPeers = isSelfMain
+              ? []
+              : pinnedPeer
+                ? [pinnedPeer]
+                : remoteStreams;
+            const pipPeers = isSelfMain
+              ? remoteStreams
+              : pinnedPeer
+                ? remoteStreams.filter((r) => r.peerName.toLowerCase() !== pinnedPeer.peerName.toLowerCase())
+                : [];
+
+            return (
+              <div
+                style={{
+                  position: 'relative',
+                  borderRadius: 12,
+                  overflow: 'hidden',
+                  background: '#090b10',
+                  border: '1px solid var(--border)',
+                  minHeight: fullScreenActive ? 0 : 200,
+                  flex: fullScreenActive ? 1 : undefined,
+                  display: 'grid',
+                  gridTemplateColumns: !isSelfMain && mainPeers.length > 1 ? 'repeat(2, 1fr)' : '1fr',
+                  gap: 4,
+                }}
+              >
+                {isSelfMain ? (
                   <div
-                    key={rp.peerName}
+                    onClick={() => remoteStreams.length > 0 && setFocusedVideo(null)}
                     style={{
                       position: 'relative',
-                      height: fullScreenActive ? '100%' : remoteStreams.length > 1 ? 150 : 230,
-                      minHeight: 0,
+                      height: fullScreenActive ? '100%' : 230,
+                      cursor: remoteStreams.length > 0 ? 'pointer' : 'default',
                     }}
+                    title={remoteStreams.length > 0 ? 'Click to switch back' : undefined}
                   >
                     <video
+                      ref={setLocalVideoEl}
                       autoPlay
                       playsInline
-                      ref={(el) => {
-                        if (el && el.srcObject !== rp.stream) el.srcObject = rp.stream;
-                      }}
+                      muted
                       style={{
                         width: '100%',
                         height: '100%',
                         objectFit: fullScreenActive ? 'contain' : 'cover',
                         display: 'block',
+                        transform: screenSharing ? 'none' : 'scaleX(-1)',
                       }}
                     />
                     <span
@@ -716,32 +730,185 @@ export function VoiceCallOverlay({
                         color: '#fff',
                       }}
                     >
-                      {rp.peerName}
+                      {memberName} (You)
                     </span>
                   </div>
-                ))
-              )}
+                ) : mainPeers.length === 0 ? (
+                  <div
+                    style={{
+                      height: fullScreenActive ? '100%' : 200,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: 'var(--text-muted)',
+                      fontSize: '0.84rem',
+                    }}
+                  >
+                    {statusText || 'Calling...'}
+                  </div>
+                ) : (
+                  mainPeers.map((rp) => (
+                    <div
+                      key={rp.peerName}
+                      onClick={() => {
+                        if (remoteStreams.length > 1) {
+                          setFocusedVideo(pinnedPeer ? null : rp.peerName);
+                        }
+                      }}
+                      title={
+                        remoteStreams.length > 1
+                          ? pinnedPeer
+                            ? 'Click to show all participants'
+                            : `Click to focus ${rp.peerName}`
+                          : undefined
+                      }
+                      style={{
+                        position: 'relative',
+                        height: fullScreenActive ? '100%' : mainPeers.length > 1 ? 150 : 230,
+                        minHeight: 0,
+                        cursor: remoteStreams.length > 1 ? 'pointer' : 'default',
+                      }}
+                    >
+                      <video
+                        autoPlay
+                        playsInline
+                        ref={(el) => {
+                          if (el && el.srcObject !== rp.stream) el.srcObject = rp.stream;
+                        }}
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          objectFit: fullScreenActive ? 'contain' : 'cover',
+                          display: 'block',
+                        }}
+                      />
+                      <span
+                        style={{
+                          position: 'absolute',
+                          left: 8,
+                          bottom: 8,
+                          fontSize: '0.72rem',
+                          padding: '2px 7px',
+                          borderRadius: 6,
+                          background: 'rgba(0,0,0,0.65)',
+                          color: '#fff',
+                        }}
+                      >
+                        {rp.peerName}
+                      </span>
+                    </div>
+                  ))
+                )}
 
-              <video
-                ref={localVideoRef}
-                autoPlay
-                playsInline
-                muted
-                style={{
-                  position: 'absolute',
-                  right: fullScreenActive ? 14 : 8,
-                  bottom: fullScreenActive ? 14 : 8,
-                  width: fullScreenActive ? 156 : 96,
-                  height: fullScreenActive ? 116 : 72,
-                  borderRadius: 8,
-                  objectFit: 'cover',
-                  border: '1px solid rgba(255,255,255,0.35)',
-                  background: '#111827',
-                  transform: screenSharing ? 'none' : 'scaleX(-1)',
-                }}
-              />
-            </div>
-          )}
+                {/* Bottom-Right PiP Dock (click any PiP to bring it to main screen!) */}
+                <div
+                  style={{
+                    position: 'absolute',
+                    right: fullScreenActive ? 14 : 8,
+                    bottom: fullScreenActive ? 14 : 8,
+                    display: 'flex',
+                    gap: 8,
+                    alignItems: 'flex-end',
+                    zIndex: 3,
+                  }}
+                >
+                  {pipPeers.map((rp) => (
+                    <div
+                      key={`pip-${rp.peerName}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFocusedVideo(remoteStreams.length === 1 ? null : rp.peerName);
+                      }}
+                      title={`Click to bring ${rp.peerName} to main screen`}
+                      style={{
+                        position: 'relative',
+                        width: fullScreenActive ? 156 : 96,
+                        height: fullScreenActive ? 116 : 72,
+                        borderRadius: 8,
+                        overflow: 'hidden',
+                        border: '2px solid rgba(255,255,255,0.45)',
+                        background: '#111827',
+                        cursor: 'pointer',
+                        boxShadow: '0 6px 18px rgba(0,0,0,0.5)',
+                      }}
+                    >
+                      <video
+                        autoPlay
+                        playsInline
+                        ref={(el) => {
+                          if (el && el.srcObject !== rp.stream) el.srcObject = rp.stream;
+                        }}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                      />
+                      <span
+                        style={{
+                          position: 'absolute',
+                          left: 4,
+                          bottom: 4,
+                          fontSize: '0.64rem',
+                          padding: '1px 5px',
+                          borderRadius: 4,
+                          background: 'rgba(0,0,0,0.7)',
+                          color: '#fff',
+                        }}
+                      >
+                        {rp.peerName}
+                      </span>
+                    </div>
+                  ))}
+
+                  {!isSelfMain && (
+                    <div
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFocusedVideo('self');
+                      }}
+                      title="Click to bring your video to main screen"
+                      style={{
+                        position: 'relative',
+                        width: fullScreenActive ? 156 : 96,
+                        height: fullScreenActive ? 116 : 72,
+                        borderRadius: 8,
+                        overflow: 'hidden',
+                        border: '2px solid rgba(255,255,255,0.45)',
+                        background: '#111827',
+                        cursor: 'pointer',
+                        boxShadow: '0 6px 18px rgba(0,0,0,0.5)',
+                      }}
+                    >
+                      <video
+                        ref={setLocalVideoEl}
+                        autoPlay
+                        playsInline
+                        muted
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          objectFit: 'cover',
+                          display: 'block',
+                          transform: screenSharing ? 'none' : 'scaleX(-1)',
+                        }}
+                      />
+                      <span
+                        style={{
+                          position: 'absolute',
+                          left: 4,
+                          bottom: 4,
+                          fontSize: '0.64rem',
+                          padding: '1px 5px',
+                          borderRadius: 4,
+                          background: 'rgba(0,0,0,0.7)',
+                          color: '#fff',
+                        }}
+                      >
+                        You
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
