@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import mammoth from 'mammoth/mammoth.browser.min.js';
-import JSZip from 'jszip';
+import { renderAsync as renderDocxAsync } from 'docx-preview';
+import { init as initPptxPreview } from 'pptx-preview';
 import { readSheet } from 'read-excel-file/browser';
 import { FileArchive, FileCode, FileSpreadsheet, FileText, Music, Pause, Play, Presentation, Repeat, RotateCcw, RotateCw, Volume2, VolumeX } from 'lucide-react';
 
@@ -66,9 +66,11 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
 
   const [sheetRows, setSheetRows] = useState<string[][] | null>(null);
   const [textSnippet, setTextSnippet] = useState<string | null>(null);
-  const [docxHtml, setDocxHtml] = useState<string | null>(null);
-  const [pptSlides, setPptSlides] = useState<Array<{ num: number; lines: string[] }> | null>(null);
+  const [docxReady, setDocxReady] = useState(false);
+  const [pptxReady, setPptxReady] = useState(false);
   const [loadingPreview, setLoadingPreview] = useState(false);
+  const docxContainerRef = useRef<HTMLDivElement | null>(null);
+  const pptxContainerRef = useRef<HTMLDivElement | null>(null);
   const [audioPlaying, setAudioPlaying] = useState(false);
   const [audioSpeed, setAudioSpeed] = useState(1);
   const [audioLoop, setAudioLoop] = useState(false);
@@ -132,33 +134,21 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
         .catch(() => {});
     } else if (isDocx) {
       setLoadingPreview(true);
+      setDocxReady(false);
       fetch(url)
         .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject()))
         .then(async (arrayBuffer) => {
-          if (cancelled) return;
-          try {
-            const result = await mammoth.convertToHtml({ arrayBuffer });
-            if (!cancelled && result?.value?.trim()) {
-              setDocxHtml(result.value);
-              return;
-            }
-          } catch {}
-          // Fallback: extract text directly from word/document.xml
-          const zip = await JSZip.loadAsync(arrayBuffer);
-          const docXml = await zip.file('word/document.xml')?.async('text');
-          if (!cancelled && docXml) {
-            const parsed = new DOMParser().parseFromString(docXml, 'application/xml');
-            const paras = Array.from(parsed.getElementsByTagName('w:p'))
-              .map((p) =>
-                Array.from(p.getElementsByTagName('w:t'))
-                  .map((t) => t.textContent || '')
-                  .join('')
-              )
-              .filter(Boolean);
-            if (paras.length > 0) {
-              setDocxHtml(paras.map((p) => `<p>${p.replace(/</g, '&lt;')}</p>`).join(''));
-            }
-          }
+          if (cancelled || !docxContainerRef.current) return;
+          docxContainerRef.current.innerHTML = '';
+          await renderDocxAsync(arrayBuffer, docxContainerRef.current, undefined, {
+            inWrapper: true,
+            breakPages: true,
+            ignoreWidth: false,
+            ignoreHeight: false,
+            renderHeaders: true,
+            renderFooters: true,
+          });
+          if (!cancelled) setDocxReady(true);
         })
         .catch(() => {})
         .finally(() => {
@@ -166,44 +156,29 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
         });
     } else if (isPptx) {
       setLoadingPreview(true);
+      setPptxReady(false);
+      let previewer: ReturnType<typeof initPptxPreview> | null = null;
       fetch(url)
         .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject()))
         .then(async (arrayBuffer) => {
-          if (cancelled) return;
-          const zip = await JSZip.loadAsync(arrayBuffer);
-          const slideFiles = Object.keys(zip.files)
-            .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
-            .sort((a, b) => {
-              const na = Number(a.match(/slide(\d+)\.xml/i)?.[1] || 0);
-              const nb = Number(b.match(/slide(\d+)\.xml/i)?.[1] || 0);
-              return na - nb;
-            })
-            .slice(0, mode === 'full' ? 25 : 2);
-
-          const slides: Array<{ num: number; lines: string[] }> = [];
-          for (const sf of slideFiles) {
-            const xml = await zip.file(sf)?.async('text');
-            if (!xml) continue;
-            const doc = new DOMParser().parseFromString(xml, 'application/xml');
-            const lines = Array.from(doc.getElementsByTagName('a:p'))
-              .map((p) =>
-                Array.from(p.getElementsByTagName('a:t'))
-                  .map((t) => t.textContent || '')
-                  .join('')
-                  .trim()
-              )
-              .filter(Boolean);
-            const num = Number(sf.match(/slide(\d+)\.xml/i)?.[1] || slides.length + 1);
-            slides.push({ num, lines: lines.length ? lines : ['(Slide image / visual content)'] });
-          }
-          if (!cancelled && slides.length > 0) {
-            setPptSlides(slides);
-          }
+          if (cancelled || !pptxContainerRef.current) return;
+          pptxContainerRef.current.innerHTML = '';
+          previewer = initPptxPreview(pptxContainerRef.current, {
+            width: mode === 'full' ? 540 : 280,
+            height: mode === 'full' ? 320 : 170,
+            mode: 'slide',
+          });
+          await previewer.preview(arrayBuffer);
+          if (!cancelled) setPptxReady(true);
         })
         .catch(() => {})
         .finally(() => {
           if (!cancelled) setLoadingPreview(false);
         });
+      return () => {
+        cancelled = true;
+        previewer?.destroy();
+      };
     } else if (isText) {
       fetch(url)
         .then((res) => (res.ok ? res.text() : Promise.reject()))
@@ -306,128 +281,85 @@ export function FileThumbnail({ url, fileName, mimeType, mode = 'thumb' }: FileT
     );
   }
 
-  // Live Word (.docx) Document Preview
-  if (isDocx && docxHtml) {
+  // Original Layout Word (.docx) Preview via docx-preview
+  if (isDocx) {
     return (
       <div
         style={{
           width: '100%',
           height: '100%',
-          background: '#ffffff',
-          color: '#1e293b',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
+          background: '#e2e8f0',
+          position: 'relative',
+          overflow: mode === 'full' ? 'auto' : 'hidden',
         }}
       >
         <div
+          ref={docxContainerRef}
+          className={`docx-host ${mode}`}
           style={{
-            background: '#1d4ed8',
-            color: '#ffffff',
-            padding: '5px 10px',
-            fontSize: '0.66rem',
-            fontWeight: 700,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexShrink: 0,
+            zoom: mode === 'full' ? 0.68 : 0.34,
           }}
-        >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <FileText size={13} />
-            DOCX PREVIEW
-          </span>
-          <span style={{ opacity: 0.85, fontWeight: 500 }}>Word</span>
-        </div>
-        <div
-          className={`docx-preview ${mode}`}
-          style={{
-            padding: mode === 'full' ? '16px 20px' : '8px 10px',
-            overflow: mode === 'full' ? 'auto' : 'hidden',
-            flex: 1,
-            minHeight: 0,
-          }}
-          dangerouslySetInnerHTML={{ __html: docxHtml }}
         />
+        {!docxReady && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: 'linear-gradient(145deg, #1e3a8a, #1d4ed8)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              color: '#fff',
+            }}
+          >
+            <FileText size={30} />
+            <span style={{ fontSize: '0.74rem', fontWeight: 700 }}>
+              {loadingPreview ? 'Rendering Word pages...' : 'DOCX Document'}
+            </span>
+          </div>
+        )}
       </div>
     );
   }
 
-  // Live PowerPoint (.pptx) Slides Preview
-  if (isPptx && pptSlides && pptSlides.length > 0) {
+  // Original Layout PowerPoint (.pptx) Preview via pptx-preview
+  if (isPptx) {
     return (
       <div
         style={{
           width: '100%',
           height: '100%',
-          background: '#1c1917',
-          color: '#f5f5f4',
+          background: '#0f172a',
+          position: 'relative',
           display: 'flex',
-          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
           overflow: 'hidden',
         }}
       >
-        <div
-          style={{
-            background: '#c2410c',
-            color: '#ffffff',
-            padding: '5px 10px',
-            fontSize: '0.66rem',
-            fontWeight: 700,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexShrink: 0,
-          }}
-        >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <Presentation size={13} />
-            PPTX SLIDES
-          </span>
-          <span style={{ opacity: 0.85, fontWeight: 500 }}>{pptSlides.length} slide(s)</span>
-        </div>
-        <div
-          style={{
-            padding: mode === 'full' ? 14 : 8,
-            overflow: mode === 'full' ? 'auto' : 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: mode === 'full' ? 12 : 6,
-            flex: 1,
-            minHeight: 0,
-          }}
-        >
-          {pptSlides.map((slide) => (
-            <div
-              key={slide.num}
-              style={{
-                background: '#ffffff',
-                color: '#1e293b',
-                borderRadius: 8,
-                padding: mode === 'full' ? '14px 16px' : '7px 9px',
-                borderLeft: '4px solid #ea580c',
-                boxShadow: '0 4px 12px rgba(0,0,0,0.25)',
-              }}
-            >
-              <div style={{ fontSize: mode === 'full' ? '0.72rem' : '0.6rem', fontWeight: 700, color: '#ea580c', marginBottom: 4 }}>
-                SLIDE {slide.num}
-              </div>
-              {slide.lines.slice(0, mode === 'full' ? 12 : 4).map((line, idx) => (
-                <div
-                  key={idx}
-                  style={{
-                    fontSize: mode === 'full' ? (idx === 0 ? '0.96rem' : '0.82rem') : (idx === 0 ? '0.72rem' : '0.62rem'),
-                    fontWeight: idx === 0 ? 700 : 400,
-                    marginBottom: 3,
-                    lineHeight: 1.35,
-                  }}
-                >
-                  {line}
-                </div>
-              ))}
-            </div>
-          ))}
-        </div>
+        <div ref={pptxContainerRef} className={`pptx-host ${mode}`} />
+        {!pptxReady && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: 'linear-gradient(145deg, #7c2d12, #c2410c)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              color: '#fff',
+            }}
+          >
+            <Presentation size={30} />
+            <span style={{ fontSize: '0.74rem', fontWeight: 700 }}>
+              {loadingPreview ? 'Rendering PowerPoint slides...' : 'PPTX Slides'}
+            </span>
+          </div>
+        )}
       </div>
     );
   }

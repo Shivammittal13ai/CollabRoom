@@ -9,11 +9,13 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "docx-preview": "^0.4.1",
     "emoji-picker-react": "^5.2.0",
     "lucide-react": "^0.475.0",
     "mammoth": "^1.13.1",
     "pdfjs-dist": "^6.5.438",
     "picsroom": "file:..",
+    "pptx-preview": "^1.0.7",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",
