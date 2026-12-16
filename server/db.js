@@ -164,6 +164,18 @@ const SCHEMA_SQL = `
     created_at BIGINT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_chat_groups_room ON chat_groups(room_code);
+
+  CREATE TABLE IF NOT EXISTS chat_history_access (
+    id TEXT PRIMARY KEY,
+    room_code TEXT NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
+    channel TEXT NOT NULL,
+    member_name TEXT NOT NULL,
+    history_from BIGINT NOT NULL DEFAULT 0,
+    shared_by TEXT,
+    shared_at BIGINT,
+    UNIQUE(room_code, channel, member_name)
+  );
+  CREATE INDEX IF NOT EXISTS idx_chat_history_access_room ON chat_history_access(room_code);
 `;
 
 export async function initDb() {

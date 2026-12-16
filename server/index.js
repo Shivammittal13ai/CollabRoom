@@ -412,6 +412,7 @@ app.post('/api/rooms/:code/join', async (req, res) => {
   if (room.created_by.toLowerCase() === cleanMember.toLowerCase()) finalRole = 'admin';
   else if (assignedRole) finalRole = assignedRole;
 
+  const joinedAt = existingMember?.joined_at || Date.now();
   await db.run(
     `INSERT INTO room_members (room_code, member_name, role, avatar_url, joined_at)
      VALUES (?, ?, ?, ?, ?)
@@ -420,8 +421,12 @@ app.post('/api/rooms/:code/join', async (req, res) => {
     existingMember?.member_name || cleanMember,
     finalRole,
     memberAvatar || existingMember?.avatar_url || null,
-    existingMember?.joined_at || Date.now()
+    joinedAt
   );
+
+  if (!existingMember && finalRole !== 'admin') {
+    await upsertHistoryAccess(code, 'group', cleanMember, joinedAt, null, false);
+  }
 
   const members = await db.all('SELECT * FROM room_members WHERE room_code = ? ORDER BY joined_at ASC', code);
   io.to(code).emit('members:updated', members);
@@ -1275,6 +1280,90 @@ app.post('/api/rooms/:code/items/:itemId/reactions', verifyRoomAccess, async (re
 });
 
 // Real-time Chat (Group + Private DMs)
+async function upsertHistoryAccess(roomCode, channel, memberName, historyFrom, sharedBy = null, onlyIfEarlier = false) {
+  const cleanMember = String(memberName || '').trim().toLowerCase();
+  if (!cleanMember) return;
+  const existing = await db.get(
+    'SELECT * FROM chat_history_access WHERE room_code = ? AND channel = ? AND lower(member_name) = ?',
+    roomCode,
+    channel,
+    cleanMember
+  );
+  const nextFrom = Math.max(0, Number(historyFrom) || 0);
+  if (existing) {
+    const currentFrom = Number(existing.history_from) || 0;
+    if (onlyIfEarlier && nextFrom >= currentFrom) return;
+    await db.run(
+      'UPDATE chat_history_access SET history_from = ?, shared_by = ?, shared_at = ? WHERE id = ?',
+      nextFrom,
+      sharedBy,
+      sharedBy ? Date.now() : existing.shared_at,
+      existing.id
+    );
+  } else {
+    if (onlyIfEarlier) return; // No restriction row means user already has full history (0)
+    await db.run(
+      'INSERT INTO chat_history_access (id, room_code, channel, member_name, history_from, shared_by, shared_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      crypto.randomUUID(),
+      roomCode,
+      channel,
+      cleanMember,
+      nextFrom,
+      sharedBy,
+      sharedBy ? Date.now() : null
+    );
+  }
+}
+
+async function emitSystemChatNotice(roomCode, channel, senderName, body) {
+  const msg = {
+    id: crypto.randomUUID(),
+    room_code: roomCode,
+    sender: senderName,
+    recipient: channel === 'group' ? null : channel,
+    msg_type: 'system',
+    media_url: null,
+    body,
+    delivered_to: '[]',
+    read_by: '[]',
+    read_timestamps: '{}',
+    reactions: '{}',
+    reply_to_id: null,
+    reply_to_sender: null,
+    reply_to_body: null,
+    pinned: 0,
+    starred_by: '[]',
+    ref_item: null,
+    created_at: Date.now(),
+  };
+  await db.run(
+    `INSERT INTO messages (
+      id, room_code, sender, recipient, msg_type, media_url, body,
+      delivered_to, read_by, read_timestamps, reactions, reply_to_id, reply_to_sender, reply_to_body, pinned, starred_by, ref_item, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    msg.id,
+    msg.room_code,
+    msg.sender,
+    msg.recipient,
+    msg.msg_type,
+    msg.media_url,
+    msg.body,
+    msg.delivered_to,
+    msg.read_by,
+    msg.read_timestamps,
+    msg.reactions,
+    msg.reply_to_id,
+    msg.reply_to_sender,
+    msg.reply_to_body,
+    msg.pinned,
+    msg.starred_by,
+    msg.ref_item,
+    msg.created_at
+  );
+  await emitToMessageTargets(roomCode, msg, 'chat:message', msg);
+  return msg;
+}
+
 function parseGroupMembers(group) {
   try {
     const arr = typeof group?.members === 'string' ? JSON.parse(group.members) : group?.members;
@@ -1430,9 +1519,12 @@ app.post('/api/rooms/:code/chat-groups/:groupId/members', verifyRoomAccess, asyn
   }
 
   const incoming = Array.isArray(req.body?.members) ? req.body.members : [];
+  const rawHistoryFrom = req.body?.historyFrom;
+  const rangeLabel = typeof req.body?.rangeLabel === 'string' ? req.body.rangeLabel.trim() : '';
   const existing = parseGroupMembers(group);
   const seen = new Set(existing.map((m) => m.trim().toLowerCase()));
   const merged = [...existing];
+  const newlyAdded = [];
   for (const m of incoming) {
     const trimmed = String(m || '').trim();
     if (!trimmed) continue;
@@ -1440,9 +1532,10 @@ app.post('/api/rooms/:code/chat-groups/:groupId/members', verifyRoomAccess, asyn
     if (seen.has(lower)) continue;
     seen.add(lower);
     merged.push(trimmed);
+    newlyAdded.push(trimmed);
   }
 
-  if (merged.length === existing.length) {
+  if (newlyAdded.length === 0) {
     return res.status(400).json({ error: 'Select at least one new member to add.' });
   }
 
@@ -1453,6 +1546,21 @@ app.post('/api/rooms/:code/chat-groups/:groupId/members', verifyRoomAccess, asyn
     req.room.code
   );
 
+  const channelKey = `group:${group.id}`;
+  const now = Date.now();
+  const hasSharedHistory = rawHistoryFrom !== null && rawHistoryFrom !== undefined && Number.isFinite(Number(rawHistoryFrom));
+  const effectiveFrom = hasSharedHistory ? Math.max(0, Number(rawHistoryFrom)) : now;
+  for (const m of newlyAdded) {
+    await upsertHistoryAccess(
+      req.room.code,
+      channelKey,
+      m,
+      effectiveFrom,
+      hasSharedHistory ? req.memberName : null,
+      false
+    );
+  }
+
   const payload = { ...group, members: merged };
   const targets = await getChatGroupTargetNames(req.room.code, payload);
   let emitter = io;
@@ -1461,7 +1569,64 @@ app.post('/api/rooms/:code/chat-groups/:groupId/members', verifyRoomAccess, asyn
   }
   if (targets.length > 0) emitter.emit('chat_group:updated', payload);
 
+  if (hasSharedHistory) {
+    const label = rangeLabel || (effectiveFrom === 0 ? 'from beginning' : `from ${new Date(effectiveFrom).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`);
+    await emitSystemChatNotice(
+      req.room.code,
+      channelKey,
+      req.memberName,
+      `${req.memberName} added ${newlyAdded.join(', ')} and shared group history (${label})`
+    );
+  }
+
   res.json(payload);
+});
+
+app.post('/api/rooms/:code/chat-history/share', verifyRoomAccess, async (req, res) => {
+  const channel = String(req.body?.channel || 'group').trim();
+  const targetMembers = Array.isArray(req.body?.targetMembers)
+    ? req.body.targetMembers.map((m) => String(m || '').trim()).filter(Boolean)
+    : [];
+  const rawFrom = Number(req.body?.historyFrom);
+  const historyFrom = Number.isFinite(rawFrom) ? Math.max(0, rawFrom) : 0;
+  const rangeLabel = typeof req.body?.rangeLabel === 'string' ? req.body.rangeLabel.trim() : '';
+
+  if (targetMembers.length === 0) {
+    return res.status(400).json({ error: 'Select at least one member to share history with.' });
+  }
+
+  if (channel.startsWith('group:')) {
+    const groupId = channel.slice(6);
+    const group = await db.get('SELECT * FROM chat_groups WHERE id = ? AND room_code = ?', groupId, req.room.code);
+    if (!group || !canAccessChatGroup(group, req.memberName, req.memberRole)) {
+      return res.status(403).json({ error: 'You do not have access to this private group.' });
+    }
+  } else if (channel !== 'group') {
+    return res.status(400).json({ error: 'Group history sharing is only available for Group Chat and Private Groups.' });
+  }
+
+  for (const member of targetMembers) {
+    await upsertHistoryAccess(req.room.code, channel, member, historyFrom, req.memberName, true);
+    io.to(`user:${req.room.code}:${member.toLowerCase()}`).emit('chat:history_shared', {
+      channel,
+      historyFrom,
+      sharedBy: req.memberName,
+    });
+  }
+
+  const label =
+    rangeLabel ||
+    (historyFrom === 0
+      ? 'from beginning'
+      : `from ${new Date(historyFrom).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`);
+  await emitSystemChatNotice(
+    req.room.code,
+    channel,
+    req.memberName,
+    `${req.memberName} shared group history with ${targetMembers.join(', ')} (${label})`
+  );
+
+  res.json({ ok: true, channel, historyFrom, targetMembers });
 });
 
 app.get('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
@@ -1472,6 +1637,18 @@ app.get('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
       .filter((g) => canAccessChatGroup(g, req.memberName, req.memberRole))
       .map((g) => `group:${g.id}`)
   );
+
+  const historyMap = new Map();
+  if (req.memberRole !== 'admin') {
+    const accessRows = await db.all(
+      'SELECT channel, history_from FROM chat_history_access WHERE room_code = ? AND lower(member_name) = ?',
+      req.room.code,
+      me
+    );
+    for (const row of accessRows) {
+      historyMap.set(row.channel, Number(row.history_from) || 0);
+    }
+  }
 
   const rows = await db.all(
     `SELECT * FROM messages
@@ -1485,7 +1662,16 @@ app.get('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
   );
   const filtered = rows.filter((r) => {
     if (r.recipient && r.recipient.startsWith('group:')) {
-      return allowedGroupRecipients.has(r.recipient);
+      if (!allowedGroupRecipients.has(r.recipient)) return false;
+      if (req.memberRole !== 'admin') {
+        const minTs = historyMap.get(r.recipient) ?? 0;
+        if (Number(r.created_at) < minTs) return false;
+      }
+      return true;
+    }
+    if (!r.recipient && req.memberRole !== 'admin') {
+      const minTs = historyMap.get('group') ?? 0;
+      if (Number(r.created_at) < minTs) return false;
     }
     return true;
   });

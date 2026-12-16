@@ -15,6 +15,7 @@ import {
   FolderOpen,
   Forward,
   Hash,
+  History,
   Image as ImageIcon,
   Info,
   Lock,
@@ -232,6 +233,16 @@ export function ChatModal({
   const [membersToAdd, setMembersToAdd] = useState<string[]>([]);
   const [addingMembers, setAddingMembers] = useState(false);
   const [addMembersError, setAddMembersError] = useState<string | null>(null);
+  const [addHistoryPreset, setAddHistoryPreset] = useState<'none' | 'beginning' | '24h' | '7d' | '30d' | 'custom'>('none');
+  const [addHistoryCustomDate, setAddHistoryCustomDate] = useState('');
+
+  // Share Group History panel (for Common Group Chat & Private Groups)
+  const [showShareHistoryPanel, setShowShareHistoryPanel] = useState(false);
+  const [shareHistoryTargets, setShareHistoryTargets] = useState<string[]>([]);
+  const [shareHistoryPreset, setShareHistoryPreset] = useState<'beginning' | '24h' | '7d' | '30d' | 'custom'>('beginning');
+  const [shareHistoryCustomDate, setShareHistoryCustomDate] = useState('');
+  const [sharingHistory, setSharingHistory] = useState(false);
+  const [shareHistoryError, setShareHistoryError] = useState<string | null>(null);
   const clearStorageKey = `collabroom_cleared_${roomCode}_${auth.memberName.toLowerCase()}`;
   const [clearedAtByChannel, setClearedAtByChannel] = useState<Record<string, number>>(() => {
     try {
@@ -380,6 +391,11 @@ export function ChatModal({
     setShowAddMembersPanel(false);
     setMembersToAdd([]);
     setAddMembersError(null);
+    setAddHistoryPreset('none');
+    setAddHistoryCustomDate('');
+    setShowShareHistoryPanel(false);
+    setShareHistoryTargets([]);
+    setShareHistoryError(null);
     setShowStarredOnly(false);
     setHeaderSearchQuery('');
     setShowHeaderSearch(false);
@@ -516,6 +532,64 @@ export function ChatModal({
     );
   }
 
+  function resolveHistoryRange(
+    preset: 'none' | 'beginning' | '24h' | '7d' | '30d' | 'custom',
+    customDateStr: string
+  ): { from: number | null; label: string } {
+    if (preset === 'none') return { from: null, label: 'No past history' };
+    if (preset === 'beginning') return { from: 0, label: 'from beginning' };
+    const now = Date.now();
+    if (preset === '24h') return { from: now - 24 * 60 * 60 * 1000, label: 'last 24 hours' };
+    if (preset === '7d') return { from: now - 7 * 24 * 60 * 60 * 1000, label: 'last 7 days' };
+    if (preset === '30d') return { from: now - 30 * 24 * 60 * 60 * 1000, label: 'last 30 days' };
+    const parsed = customDateStr ? new Date(customDateStr).getTime() : NaN;
+    if (!Number.isFinite(parsed)) return { from: null, label: '' };
+    return {
+      from: parsed,
+      label: `from ${new Date(parsed).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`,
+    };
+  }
+
+  const shareHistoryCandidates = useMemo(() => {
+    if (activeChannel === 'group') return peerNames;
+    if (activePrivateGroup) {
+      return activePrivateGroup.members.filter((m) => m.toLowerCase() !== auth.memberName.toLowerCase());
+    }
+    return [];
+  }, [activeChannel, activePrivateGroup, peerNames, auth.memberName]);
+
+  function toggleShareHistoryTarget(name: string) {
+    setShareHistoryError(null);
+    setShareHistoryTargets((prev) =>
+      prev.includes(name) ? prev.filter((m) => m !== name) : [...prev, name]
+    );
+  }
+
+  async function handleShareGroupHistory(e: FormEvent) {
+    e.preventDefault();
+    if (sharingHistory) return;
+    if (shareHistoryTargets.length === 0) {
+      setShareHistoryError('Select at least 1 member.');
+      return;
+    }
+    const { from, label } = resolveHistoryRange(shareHistoryPreset, shareHistoryCustomDate);
+    if (from === null) {
+      setShareHistoryError('Please choose a valid date & time.');
+      return;
+    }
+    setShareHistoryError(null);
+    setSharingHistory(true);
+    try {
+      await api.shareChatHistory(roomCode, activeChannel, shareHistoryTargets, from, auth, label);
+      setShareHistoryTargets([]);
+      setShowShareHistoryPanel(false);
+    } catch (err) {
+      setShareHistoryError(err instanceof Error ? err.message : 'Failed to share group history');
+    } finally {
+      setSharingHistory(false);
+    }
+  }
+
   async function handleAddMembersToGroup(e: FormEvent) {
     e.preventDefault();
     if (!activePrivateGroup || addingMembers) return;
@@ -523,12 +597,26 @@ export function ChatModal({
       setAddMembersError('Select at least 1 member to add.');
       return;
     }
+    const { from, label } = resolveHistoryRange(addHistoryPreset, addHistoryCustomDate);
+    if (addHistoryPreset === 'custom' && from === null) {
+      setAddMembersError('Please choose a valid custom date & time.');
+      return;
+    }
     setAddMembersError(null);
     setAddingMembers(true);
     try {
-      const updated = await api.addChatGroupMembers(roomCode, activePrivateGroup.id, membersToAdd, auth);
+      const updated = await api.addChatGroupMembers(
+        roomCode,
+        activePrivateGroup.id,
+        membersToAdd,
+        auth,
+        from,
+        from !== null ? label : undefined
+      );
       onChatGroupUpdated?.(updated);
       setMembersToAdd([]);
+      setAddHistoryPreset('none');
+      setAddHistoryCustomDate('');
       setShowAddMembersPanel(false);
     } catch (err) {
       setAddMembersError(err instanceof Error ? err.message : 'Failed to add members');
@@ -883,6 +971,7 @@ export function ChatModal({
                       style={{ fontSize: '0.82rem', padding: '7px 10px' }}
                       onClick={() => {
                         setShowAddMembersPanel((v) => !v);
+                        setShowShareHistoryPanel(false);
                         setShowChatInfoPanel(false);
                         setAddMembersError(null);
                         setMembersToAdd([]);
@@ -892,6 +981,26 @@ export function ChatModal({
                       <span className="nav-item-left" style={{ gap: 8 }}>
                         <UserPlus size={14} />
                         <span>Add members</span>
+                      </span>
+                    </button>
+                  )}
+                  {(activeChannel === 'group' || Boolean(activePrivateGroup)) && (
+                    <button
+                      type="button"
+                      className="nav-item"
+                      style={{ fontSize: '0.82rem', padding: '7px 10px' }}
+                      onClick={() => {
+                        setShowShareHistoryPanel((v) => !v);
+                        setShowAddMembersPanel(false);
+                        setShowChatInfoPanel(false);
+                        setShareHistoryError(null);
+                        setShareHistoryTargets([]);
+                        setShowHeaderMenu(false);
+                      }}
+                    >
+                      <span className="nav-item-left" style={{ gap: 8 }}>
+                        <History size={14} />
+                        <span>Send group history</span>
                       </span>
                     </button>
                   )}
@@ -1428,6 +1537,48 @@ export function ChatModal({
                   </div>
                 )}
 
+                {availableMembersToAdd.length > 0 && (
+                  <>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingTop: 2 }}>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <History size={13} /> Share group history:
+                      </span>
+                      <select
+                        className="input"
+                        style={{ width: 'auto', fontSize: '0.76rem', padding: '4px 8px' }}
+                        value={addHistoryPreset}
+                        onChange={(e) => setAddHistoryPreset(e.target.value as typeof addHistoryPreset)}
+                      >
+                        <option value="none">No past history (new messages only)</option>
+                        <option value="beginning">From beginning (All messages)</option>
+                        <option value="24h">Last 24 hours</option>
+                        <option value="7d">Last 7 days</option>
+                        <option value="30d">Last 30 days</option>
+                        <option value="custom">Custom date & time...</option>
+                      </select>
+                      {addHistoryPreset === 'custom' && (
+                        <input
+                          type="datetime-local"
+                          className="input"
+                          style={{ width: 'auto', fontSize: '0.76rem', padding: '4px 8px' }}
+                          value={addHistoryCustomDate}
+                          onChange={(e) => setAddHistoryCustomDate(e.target.value)}
+                        />
+                      )}
+                    </div>
+                    {addHistoryPreset !== 'none' && (() => {
+                      const { from } = resolveHistoryRange(addHistoryPreset, addHistoryCustomDate);
+                      if (from === null) return null;
+                      const count = visibleMessages.filter((m) => (m.created_at || 0) >= from).length;
+                      return (
+                        <div style={{ fontSize: '0.73rem', color: 'var(--accent-text)' }}>
+                          {count} message(s) in this timeframe will be shared.
+                        </div>
+                      );
+                    })()}
+                  </>
+                )}
+
                 {addMembersError && (
                   <div style={{ fontSize: '0.74rem', color: '#f87171' }}>{addMembersError}</div>
                 )}
@@ -1447,6 +1598,133 @@ export function ChatModal({
                       disabled={addingMembers}
                     >
                       {addingMembers ? 'Adding...' : 'Add Selected'}
+                    </button>
+                  </div>
+                )}
+              </form>
+            )}
+
+            {/* Send Group History Panel (Common Group Chat & Private Groups) */}
+            {showShareHistoryPanel && (activeChannel === 'group' || Boolean(activePrivateGroup)) && (
+              <form
+                onSubmit={handleShareGroupHistory}
+                style={{
+                  padding: '10px 12px',
+                  marginBottom: 8,
+                  borderRadius: 10,
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-strong)',
+                  fontSize: '0.8rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <History size={14} color="var(--accent)" />
+                    Send Group History ({activePrivateGroup ? activePrivateGroup.name : 'Group Chat'})
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ padding: '2px 6px' }}
+                    onClick={() => setShowShareHistoryPanel(false)}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+
+                {shareHistoryCandidates.length === 0 ? (
+                  <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                    No other members in this group yet.
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>Select member(s) to share history with:</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {shareHistoryCandidates.map((name) => (
+                        <label
+                          key={name}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            fontSize: '0.78rem',
+                            padding: '4px 8px',
+                            borderRadius: 8,
+                            background: 'var(--bg-elevated)',
+                            border: '1px solid var(--border)',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={shareHistoryTargets.includes(name)}
+                            onChange={() => toggleShareHistoryTarget(name)}
+                          />
+                          <span>{name}</span>
+                        </label>
+                      ))}
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>History timeframe:</span>
+                      <select
+                        className="input"
+                        style={{ width: 'auto', fontSize: '0.76rem', padding: '4px 8px' }}
+                        value={shareHistoryPreset}
+                        onChange={(e) => setShareHistoryPreset(e.target.value as typeof shareHistoryPreset)}
+                      >
+                        <option value="beginning">From beginning (All history)</option>
+                        <option value="24h">Last 24 hours</option>
+                        <option value="7d">Last 7 days</option>
+                        <option value="30d">Last 30 days</option>
+                        <option value="custom">Custom date & time...</option>
+                      </select>
+                      {shareHistoryPreset === 'custom' && (
+                        <input
+                          type="datetime-local"
+                          className="input"
+                          style={{ width: 'auto', fontSize: '0.76rem', padding: '4px 8px' }}
+                          value={shareHistoryCustomDate}
+                          onChange={(e) => setShareHistoryCustomDate(e.target.value)}
+                        />
+                      )}
+                    </div>
+
+                    {(() => {
+                      const { from } = resolveHistoryRange(shareHistoryPreset, shareHistoryCustomDate);
+                      if (from === null) return null;
+                      const count = visibleMessages.filter((m) => (m.created_at || 0) >= from).length;
+                      return (
+                        <div style={{ fontSize: '0.73rem', color: 'var(--accent-text)' }}>
+                          {count} message(s) in this timeframe will be shared.
+                        </div>
+                      );
+                    })()}
+                  </>
+                )}
+
+                {shareHistoryError && (
+                  <div style={{ fontSize: '0.74rem', color: '#f87171' }}>{shareHistoryError}</div>
+                )}
+
+                {shareHistoryCandidates.length > 0 && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setShowShareHistoryPanel(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn btn-sm btn-primary"
+                      disabled={sharingHistory}
+                    >
+                      {sharingHistory ? 'Sharing...' : 'Send History'}
                     </button>
                   </div>
                 )}
@@ -1581,6 +1859,31 @@ export function ChatModal({
                       <span style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>
                         {new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </span>
+                    </div>
+                  );
+                }
+
+                if (m.msg_type === 'system') {
+                  return (
+                    <div
+                      key={m.id}
+                      style={{
+                        alignSelf: 'center',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 7,
+                        padding: '5px 13px',
+                        borderRadius: 999,
+                        background: 'var(--bg-card)',
+                        border: '1px solid var(--border)',
+                        fontSize: '0.75rem',
+                        color: 'var(--text-muted)',
+                        textAlign: 'center',
+                        maxWidth: '90%',
+                      }}
+                    >
+                      <History size={13} color="var(--accent)" style={{ flexShrink: 0 }} />
+                      <span>{m.body}</span>
                     </div>
                   );
                 }

@@ -456,7 +456,7 @@ export const api = {
     recipient: string | null,
     auth: AuthContext,
     options?: {
-      msgType?: 'text' | 'gif' | 'sticker' | 'image' | 'video' | 'file' | 'audio' | 'call';
+      msgType?: 'text' | 'gif' | 'sticker' | 'image' | 'video' | 'file' | 'audio' | 'call' | 'system';
       mediaUrl?: string;
       replyTo?: { id: string; sender: string; body: string } | null;
       refItem?:
@@ -554,13 +554,43 @@ export const api = {
     );
   },
 
-  addChatGroupMembers(code: string, groupId: string, members: string[], auth: AuthContext) {
+  addChatGroupMembers(
+    code: string,
+    groupId: string,
+    members: string[],
+    auth: AuthContext,
+    historyFrom?: number | null,
+    rangeLabel?: string
+  ) {
     return request<ChatGroup>(
       `/api/rooms/${encodeURIComponent(code)}/chat-groups/${encodeURIComponent(groupId)}/members`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ members }),
+        body: JSON.stringify({
+          members,
+          historyFrom: historyFrom === undefined ? null : historyFrom,
+          rangeLabel,
+        }),
+      },
+      auth
+    );
+  },
+
+  shareChatHistory(
+    code: string,
+    channel: string,
+    targetMembers: string[],
+    historyFrom: number,
+    auth: AuthContext,
+    rangeLabel?: string
+  ) {
+    return request<{ ok: boolean; channel: string; historyFrom: number; targetMembers: string[] }>(
+      `/api/rooms/${encodeURIComponent(code)}/chat-history/share`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channel, targetMembers, historyFrom, rangeLabel }),
       },
       auth
     );

@@ -489,6 +489,14 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       setMessages((prev) => prev.filter((m) => m.recipient !== `group:${id}`));
       setChatChannel((curr) => (curr === `group:${id}` ? 'group' : curr));
     };
+    const onHistoryShared = ({ sharedBy }: { channel: string; historyFrom: number; sharedBy?: string }) => {
+      api.getMessages(session.code, auth).then((msgs) => {
+        if (mounted) setMessages(msgs);
+      }).catch(() => {});
+      if (sharedBy && sharedBy.toLowerCase() !== session.memberName.toLowerCase()) {
+        showToast(`${sharedBy} shared group history with you!`);
+      }
+    };
     const onMemberEvent = ({ type, memberName }: { type: 'joined' | 'left'; memberName: string }) => {
       if (memberName.toLowerCase() === session.memberName.toLowerCase()) return;
       showToast(type === 'joined' ? `${memberName} joined the room` : `${memberName} left the room`);
@@ -577,6 +585,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
     socket.on('chat_group:created', onChatGroupCreated);
     socket.on('chat_group:updated', onChatGroupUpdated);
     socket.on('chat_group:deleted', onChatGroupDeleted);
+    socket.on('chat:history_shared', onHistoryShared);
     socket.on('chat:receipts_updated', onChatReceipts);
     socket.on('chat:message_updated', onChatUpdated);
     socket.on('chat:message_deleted', onChatDeleted);
@@ -603,6 +612,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       socket.off('chat_group:created', onChatGroupCreated);
       socket.off('chat_group:updated', onChatGroupUpdated);
       socket.off('chat_group:deleted', onChatGroupDeleted);
+      socket.off('chat:history_shared', onHistoryShared);
       socket.off('chat:receipts_updated', onChatReceipts);
       socket.off('chat:message_updated', onChatUpdated);
       socket.off('chat:message_deleted', onChatDeleted);

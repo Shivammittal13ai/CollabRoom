@@ -143,7 +143,7 @@ export interface ChatMessage {
   room_code: string;
   sender: string;
   recipient: string | null;
-  msg_type?: 'text' | 'gif' | 'sticker' | 'image' | 'video' | 'file' | 'audio' | 'call';
+  msg_type?: 'text' | 'gif' | 'sticker' | 'image' | 'video' | 'file' | 'audio' | 'call' | 'system';
   media_url?: string | null;
   body: string;
   delivered_to?: string | string[];
