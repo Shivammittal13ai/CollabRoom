@@ -56,17 +56,21 @@ export function App() {
     if (invite) setInitialInvite(invite.toUpperCase());
   }, []);
 
-  // Automatically remove any deleted rooms from Recent Rooms for all users
+  // Only keep rooms that still exist AND where this user is the creator or a member
   useEffect(() => {
     if (activeSession || recentSessions.length === 0) return;
     let cancelled = false;
     api
-      .checkRoomsExist(recentSessions.map((s) => s.code))
-      .then(({ existingCodes }) => {
+      .checkRoomsExist(recentSessions.map((s) => ({ code: s.code, memberName: s.memberName })))
+      .then(({ validSessions }) => {
         if (cancelled) return;
-        const validSet = new Set(existingCodes.map((c) => c.toUpperCase()));
+        const validSet = new Set(
+          validSessions.map((v) => `${v.code.toUpperCase()}::${v.memberName.toLowerCase()}`)
+        );
         setRecentSessions((prev) => {
-          const filtered = prev.filter((s) => validSet.has(s.code.toUpperCase()));
+          const filtered = prev.filter((s) =>
+            validSet.has(`${s.code.toUpperCase()}::${s.memberName.toLowerCase()}`)
+          );
           if (filtered.length !== prev.length) {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
           }

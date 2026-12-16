@@ -271,14 +271,41 @@ const upload = multer({
   limits: { fileSize: 250 * 1024 * 1024 },
 });
 
-// Check which room codes still exist (prunes deleted rooms from clients' recent list)
+// Check which rooms still exist AND belong to the user (creator or member)
 app.post('/api/rooms/check', async (req, res) => {
+  const rawSessions = Array.isArray(req.body?.sessions) ? req.body.sessions : [];
+  if (rawSessions.length > 0) {
+    const validSessions = [];
+    for (const s of rawSessions.slice(0, 30)) {
+      const code = String(s?.code || '').toUpperCase().trim();
+      const memberName = String(s?.memberName || '').trim();
+      if (!code || !memberName) continue;
+      const room = await db.get('SELECT code, created_by FROM rooms WHERE code = ?', code);
+      if (!room) continue;
+      const isCreator = room.created_by.toLowerCase() === memberName.toLowerCase();
+      const memberRow = isCreator
+        ? true
+        : await db.get(
+            'SELECT 1 FROM room_members WHERE room_code = ? AND lower(member_name) = lower(?)',
+            code,
+            memberName
+          );
+      if (memberRow) {
+        validSessions.push({ code, memberName });
+      }
+    }
+    return res.json({
+      existingCodes: [...new Set(validSessions.map((v) => v.code))],
+      validSessions,
+    });
+  }
+
   const rawCodes = Array.isArray(req.body?.codes) ? req.body.codes : [];
   const cleanCodes = [...new Set(rawCodes.map((c) => String(c || '').toUpperCase().trim()).filter(Boolean))].slice(0, 30);
-  if (cleanCodes.length === 0) return res.json({ existingCodes: [] });
+  if (cleanCodes.length === 0) return res.json({ existingCodes: [], validSessions: [] });
   const placeholders = cleanCodes.map(() => '?').join(', ');
   const rows = await db.all(`SELECT code FROM rooms WHERE code IN (${placeholders})`, ...cleanCodes);
-  res.json({ existingCodes: rows.map((r) => r.code) });
+  res.json({ existingCodes: rows.map((r) => r.code), validSessions: [] });
 });
 
 // Room creation

@@ -66,12 +66,15 @@ export const api = {
     });
   },
 
-  checkRoomsExist(codes: string[]) {
-    return request<{ existingCodes: string[] }>('/api/rooms/check', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ codes }),
-    });
+  checkRoomsExist(sessions: Array<{ code: string; memberName: string }>) {
+    return request<{ existingCodes: string[]; validSessions: Array<{ code: string; memberName: string }> }>(
+      '/api/rooms/check',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessions }),
+      }
+    );
   },
 
   getRoomState(code: string, auth: AuthContext) {
