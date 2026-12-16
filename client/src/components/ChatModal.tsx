@@ -142,6 +142,7 @@ export function ChatModal({
   const [gifs, setGifs] = useState<Array<{ id: string; title: string; url: string }>>([]);
   const [customGifUrl, setCustomGifUrl] = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const lastTypingEmitRef = useRef(0);
   const mediaInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
@@ -174,6 +175,49 @@ export function ChatModal({
     }
     return Array.from(map.values());
   }, [members, onlineMembers, auth.memberName]);
+
+  const mentionMatch = text.match(/(?:^|\s)@([^\s]*)$/);
+  const mentionQuery = mentionMatch ? mentionMatch[1].toLowerCase() : null;
+  const mentionCandidates = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const pool = activeChannel === 'group' ? ['everyone', ...peerNames] : peerNames;
+    return pool.filter((n) => n.toLowerCase().includes(mentionQuery)).slice(0, 6);
+  }, [mentionQuery, activeChannel, peerNames]);
+
+  function insertMention(name: string) {
+    setText((prev) => prev.replace(/(^|\s)@([^\s]*)$/, `$1@${name} `));
+    setTimeout(() => inputRef.current?.focus(), 0);
+  }
+
+  function renderBodyWithMentions(body: string, isMeBubble: boolean) {
+    const parts = body.split(/(@[^\s]+)/g);
+    const myTag = `@${auth.memberName.toLowerCase()}`;
+    return parts.map((part, idx) => {
+      if (/^@[^\s]+$/.test(part)) {
+        const lower = part.toLowerCase();
+        const mentionsMe = lower === myTag || lower === '@everyone' || lower === '@all';
+        return (
+          <span
+            key={idx}
+            style={{
+              fontWeight: 700,
+              padding: '0 4px',
+              borderRadius: 5,
+              background: mentionsMe
+                ? '#f59e0b'
+                : isMeBubble
+                  ? 'rgba(255,255,255,0.22)'
+                  : 'var(--accent-soft)',
+              color: mentionsMe ? '#111827' : isMeBubble ? '#fff' : 'var(--accent-text)',
+            }}
+          >
+            {part}
+          </span>
+        );
+      }
+      return <span key={idx}>{part}</span>;
+    });
+  }
 
   const visibleMessages = useMemo(() => {
     if (activeChannel === 'group') {
@@ -633,7 +677,7 @@ export function ChatModal({
                         <Download size={15} />
                       </a>
                     ) : (
-                      <div style={{ wordBreak: 'break-word' }}>{m.body}</div>
+                      <div style={{ wordBreak: 'break-word' }}>{renderBodyWithMentions(m.body, isMe)}</div>
                     )}
                     <div style={{ fontSize: '0.68rem', opacity: 0.85, marginTop: 3, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4, padding: m.msg_type === 'gif' || m.msg_type === 'image' || m.msg_type === 'video' ? '0 4px' : 0 }}>
                       <span>{new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
@@ -842,6 +886,43 @@ export function ChatModal({
               }}
             />
 
+            {mentionCandidates.length > 0 && !recording && (
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: 6,
+                  borderRadius: 10,
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-strong)',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: 6,
+                }}
+              >
+                {mentionCandidates.map((name) => {
+                  const isOnline = name === 'everyone' || onlineSet.has(name.toLowerCase());
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => insertMention(name)}
+                      style={{ gap: 6 }}
+                    >
+                      <span
+                        className="online-dot"
+                        style={{
+                          background: name === 'everyone' ? 'var(--accent)' : isOnline ? 'var(--success)' : 'var(--text-muted)',
+                          opacity: isOnline ? 1 : 0.4,
+                        }}
+                      />
+                      <span>@{name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {recording ? (
               <div
                 style={{
@@ -904,14 +985,21 @@ export function ChatModal({
                   <Paperclip size={15} />
                 </button>
                 <input
+                  ref={inputRef}
                   className="input"
                   placeholder={
                     activeChannel === 'group'
-                      ? 'Message everyone in the room...'
+                      ? 'Message room... (type @ to mention)'
                       : `Private message to ${activeChannel}...`
                   }
                   value={text}
                   onChange={(e) => handleInputChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Tab' && mentionCandidates.length > 0) {
+                      e.preventDefault();
+                      insertMention(mentionCandidates[0]);
+                    }
+                  }}
                 />
                 {text.trim() ? (
                   <button type="submit" className="btn btn-primary" disabled={sending} title="Send message">

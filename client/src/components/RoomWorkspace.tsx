@@ -292,10 +292,17 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
           showChatRef.current && chatChannelRef.current.toLowerCase() === key;
         if (!viewingThis) {
           setUnreadByChannel((prev) => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
+          const lowerBody = (msg.body || '').toLowerCase();
+          const mentionedMe =
+            lowerBody.includes(`@${session.memberName.toLowerCase()}`) ||
+            lowerBody.includes('@everyone') ||
+            lowerBody.includes('@all');
           showToast(
             msg.recipient
               ? `Private DM from ${msg.sender}: ${msg.body.slice(0, 40)}`
-              : `${msg.sender}: ${msg.body.slice(0, 40)}`
+              : mentionedMe
+                ? `📣 ${msg.sender} mentioned you: ${msg.body.slice(0, 40)}`
+                : `${msg.sender}: ${msg.body.slice(0, 40)}`
           );
           if (soundEnabledRef.current) playNotificationChime();
         }
