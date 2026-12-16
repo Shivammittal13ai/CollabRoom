@@ -404,7 +404,11 @@ export function ChatModal({
 
   async function handleCreatePrivateGroup(e: FormEvent) {
     e.preventDefault();
-    if (!newGroupName.trim() || creatingGroup) return;
+    if (creatingGroup) return;
+    if (!newGroupName.trim()) {
+      setGroupError('Please enter a group name.');
+      return;
+    }
     if (newGroupMembers.length === 0) {
       setGroupError('Select at least 1 member.');
       return;
@@ -435,6 +439,7 @@ export function ChatModal({
   }
 
   function toggleNewGroupMember(name: string) {
+    setGroupError(null);
     setNewGroupMembers((prev) =>
       prev.includes(name) ? prev.filter((m) => m !== name) : [...prev, name]
     );
@@ -782,7 +787,10 @@ export function ChatModal({
                     style={{ fontSize: '0.78rem', padding: '5px 8px' }}
                     placeholder="Group name (e.g. Trip Plan)"
                     value={newGroupName}
-                    onChange={(e) => setNewGroupName(e.target.value)}
+                    onChange={(e) => {
+                      setNewGroupName(e.target.value);
+                      if (groupError) setGroupError(null);
+                    }}
                     maxLength={60}
                   />
                   <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
@@ -829,7 +837,7 @@ export function ChatModal({
                       type="submit"
                       className="btn btn-sm btn-primary"
                       style={{ fontSize: '0.72rem', padding: '3px 8px' }}
-                      disabled={creatingGroup || !newGroupName.trim() || newGroupMembers.length === 0}
+                      disabled={creatingGroup}
                     >
                       {creatingGroup ? 'Creating...' : 'Create'}
                     </button>
