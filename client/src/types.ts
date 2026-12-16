@@ -122,6 +122,8 @@ export interface ChatMessage {
   room_code: string;
   sender: string;
   recipient: string | null;
+  msg_type?: 'text' | 'gif' | 'sticker';
+  media_url?: string | null;
   body: string;
   created_at: number;
 }

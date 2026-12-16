@@ -1032,8 +1032,14 @@ app.get('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
 });
 
 app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
-  const { body, recipient, sender } = req.body || {};
-  if (!body?.trim()) return res.status(400).json({ error: 'Message cannot be empty.' });
+  const { body, recipient, sender, msgType = 'text', mediaUrl = null } = req.body || {};
+  const validType = ['text', 'gif', 'sticker'].includes(msgType) ? msgType : 'text';
+  if (validType === 'text' && !body?.trim()) {
+    return res.status(400).json({ error: 'Message cannot be empty.' });
+  }
+  if ((validType === 'gif' || validType === 'sticker') && !mediaUrl && !body?.trim()) {
+    return res.status(400).json({ error: 'Media or sticker content is required.' });
+  }
 
   const cleanSender = (sender || req.memberName || 'Member').trim();
   const cleanRecipient = recipient?.trim() ? recipient.trim() : null;
@@ -1042,16 +1048,20 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     room_code: req.room.code,
     sender: cleanSender,
     recipient: cleanRecipient,
-    body: body.trim(),
+    msg_type: validType,
+    media_url: mediaUrl ? String(mediaUrl) : null,
+    body: body ? String(body).trim() : '',
     created_at: Date.now(),
   };
 
   await db.run(
-    'INSERT INTO messages (id, room_code, sender, recipient, body, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    'INSERT INTO messages (id, room_code, sender, recipient, msg_type, media_url, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     msg.id,
     msg.room_code,
     msg.sender,
     msg.recipient,
+    msg.msg_type,
+    msg.media_url,
     msg.body,
     msg.created_at
   );
@@ -1064,6 +1074,47 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     io.to(req.room.code).emit('chat:message', msg);
   }
   res.status(201).json(msg);
+});
+
+const CURATED_GIFS = [
+  { id: 'party', title: 'Party Celebration', url: 'https://media.giphy.com/media/26tOZ42Mg6pbTUPHW/giphy.gif' },
+  { id: 'clap', title: 'Clapping Applause', url: 'https://media.giphy.com/media/l3q2XhfQ8oCkm1Ts4/giphy.gif' },
+  { id: 'fire', title: 'Fire Lit', url: 'https://media.giphy.com/media/3o7abKhOpu0NwenH3O/giphy.gif' },
+  { id: 'laugh', title: 'Laughing LOL', url: 'https://media.giphy.com/media/10JhviFuU2gWD6/giphy.gif' },
+  { id: 'love', title: 'Heart Love', url: 'https://media.giphy.com/media/l4pTdcifPZLpDjL1e/giphy.gif' },
+  { id: 'thumbs', title: 'Thumbs Up Nice', url: 'https://media.giphy.com/media/111ebonMs90YLu/giphy.gif' },
+  { id: 'wow', title: 'Mind Blown Wow', url: 'https://media.giphy.com/media/xT0xeJpnrWC4XWblEk/giphy.gif' },
+  { id: 'dance', title: 'Happy Dance', url: 'https://media.giphy.com/media/blSTtZehjAZ8I/giphy.gif' },
+  { id: 'cat', title: 'Cute Cat Hi', url: 'https://media.giphy.com/media/JIX9t2j0ZTN9S/giphy.gif' },
+  { id: 'travel', title: 'Road Trip Vacation', url: 'https://media.giphy.com/media/3o6Zt481isNVuQI1l6/giphy.gif' },
+  { id: 'cool', title: 'Deal With It Cool', url: 'https://media.giphy.com/media/62PP2yEIAZF6g/giphy.gif' },
+  { id: 'bye', title: 'Wave Goodbye', url: 'https://media.giphy.com/media/l0MYAs5E2oIDCq9So/giphy.gif' },
+];
+
+app.get('/api/gifs', async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (process.env.GIPHY_API_KEY) {
+    try {
+      const endpoint = q
+        ? `https://api.giphy.com/v1/gifs/search?api_key=${process.env.GIPHY_API_KEY}&q=${encodeURIComponent(q)}&limit=18&rating=pg`
+        : `https://api.giphy.com/v1/gifs/trending?api_key=${process.env.GIPHY_API_KEY}&limit=18&rating=pg`;
+      const r = await fetch(endpoint);
+      if (r.ok) {
+        const json = await r.json();
+        const mapped = (json.data || []).map((g) => ({
+          id: g.id,
+          title: g.title || 'GIF',
+          url: g.images?.fixed_height?.url || g.images?.original?.url,
+        })).filter((g) => Boolean(g.url));
+        if (mapped.length > 0) return res.json(mapped);
+      }
+    } catch {}
+  }
+
+  if (!q) return res.json(CURATED_GIFS);
+  const lower = q.toLowerCase();
+  const filtered = CURATED_GIFS.filter((g) => g.title.toLowerCase().includes(lower) || g.id.includes(lower));
+  res.json(filtered.length > 0 ? filtered : CURATED_GIFS);
 });
 
 // Socket.IO presence + collaborative co-editing

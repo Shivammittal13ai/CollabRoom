@@ -339,15 +339,33 @@ export const api = {
     return request<ChatMessage[]>(`/api/rooms/${encodeURIComponent(code)}/messages`, {}, auth);
   },
 
-  sendMessage(code: string, body: string, recipient: string | null, auth: AuthContext) {
+  sendMessage(
+    code: string,
+    body: string,
+    recipient: string | null,
+    auth: AuthContext,
+    options?: { msgType?: 'text' | 'gif' | 'sticker'; mediaUrl?: string }
+  ) {
     return request<ChatMessage>(
       `/api/rooms/${encodeURIComponent(code)}/messages`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sender: auth.memberName, body, recipient }),
+        body: JSON.stringify({
+          sender: auth.memberName,
+          body,
+          recipient,
+          msgType: options?.msgType || 'text',
+          mediaUrl: options?.mediaUrl || null,
+        }),
       },
       auth
+    );
+  },
+
+  searchGifs(query: string) {
+    return request<Array<{ id: string; title: string; url: string }>>(
+      `/api/gifs?q=${encodeURIComponent(query)}`
     );
   },
 };

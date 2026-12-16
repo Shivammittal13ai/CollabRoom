@@ -117,7 +117,9 @@ const SCHEMA_SQL = `
     room_code TEXT NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
     sender TEXT NOT NULL,
     recipient TEXT,
-    body TEXT NOT NULL,
+    msg_type TEXT NOT NULL DEFAULT 'text',
+    media_url TEXT,
+    body TEXT NOT NULL DEFAULT '',
     created_at BIGINT NOT NULL
   );
 
@@ -138,6 +140,8 @@ export async function initDb() {
       ssl: { rejectUnauthorized: false },
     });
     await pgPool.query(SCHEMA_SQL);
+    await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS msg_type TEXT NOT NULL DEFAULT 'text'`);
+    await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_url TEXT`);
     console.log('Connected to PostgreSQL database');
   } else {
     const dataDir = path.join(__dirname, 'data');
@@ -159,6 +163,8 @@ export async function initDb() {
     safeAlter(`ALTER TABLE items ADD COLUMN duplicate_of TEXT`);
     safeAlter(`ALTER TABLE items ADD COLUMN exif_json TEXT NOT NULL DEFAULT '{}'`);
     safeAlter(`ALTER TABLE items ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'`);
+    safeAlter(`ALTER TABLE messages ADD COLUMN msg_type TEXT NOT NULL DEFAULT 'text'`);
+    safeAlter(`ALTER TABLE messages ADD COLUMN media_url TEXT`);
     console.log('Connected to local SQLite database');
   }
 }
