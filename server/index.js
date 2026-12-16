@@ -1103,6 +1103,7 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     body: body ? String(body).trim() : '',
     delivered_to: JSON.stringify(deliveredList),
     read_by: '[]',
+    read_timestamps: '{}',
     reactions: '{}',
     reply_to_id: replyToId || null,
     reply_to_sender: replyToSender || null,
@@ -1115,8 +1116,8 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
   await db.run(
     `INSERT INTO messages (
       id, room_code, sender, recipient, msg_type, media_url, body,
-      delivered_to, read_by, reactions, reply_to_id, reply_to_sender, reply_to_body, pinned, starred_by, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      delivered_to, read_by, read_timestamps, reactions, reply_to_id, reply_to_sender, reply_to_body, pinned, starred_by, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     msg.id,
     msg.room_code,
     msg.sender,
@@ -1126,6 +1127,7 @@ app.post('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     msg.body,
     msg.delivered_to,
     msg.read_by,
+    msg.read_timestamps,
     msg.reactions,
     msg.reply_to_id,
     msg.reply_to_sender,
@@ -1253,6 +1255,7 @@ app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single
     body: req.body.caption?.trim() || req.file.originalname,
     delivered_to: JSON.stringify(deliveredList),
     read_by: '[]',
+    read_timestamps: '{}',
     reactions: '{}',
     reply_to_id: null,
     reply_to_sender: null,
@@ -1265,8 +1268,8 @@ app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single
   await db.run(
     `INSERT INTO messages (
       id, room_code, sender, recipient, msg_type, media_url, body,
-      delivered_to, read_by, reactions, reply_to_id, reply_to_sender, reply_to_body, pinned, starred_by, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      delivered_to, read_by, read_timestamps, reactions, reply_to_id, reply_to_sender, reply_to_body, pinned, starred_by, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     msg.id,
     msg.room_code,
     msg.sender,
@@ -1276,6 +1279,7 @@ app.post('/api/rooms/:code/messages/attachment', verifyRoomAccess, upload.single
     msg.body,
     msg.delivered_to,
     msg.read_by,
+    msg.read_timestamps,
     msg.reactions,
     msg.reply_to_id,
     msg.reply_to_sender,
@@ -1390,10 +1394,15 @@ function parseListField(val) {
   try { return JSON.parse(val || '[]'); } catch { return []; }
 }
 
+function parseObjectField(val) {
+  if (val && typeof val === 'object' && !Array.isArray(val)) return val;
+  try { return JSON.parse(val || '{}'); } catch { return {}; }
+}
+
 async function markMessagesDelivered(roomCode, memberName) {
   try {
     const rows = await db.all(
-      `SELECT id, sender, recipient, delivered_to, read_by FROM messages
+      `SELECT id, sender, recipient, delivered_to, read_by, read_timestamps FROM messages
        WHERE room_code = ? AND lower(sender) != lower(?)
          AND (recipient IS NULL OR lower(recipient) = lower(?))`,
       roomCode,
@@ -1406,7 +1415,12 @@ async function markMessagesDelivered(roomCode, memberName) {
       if (!deliv.some((n) => n.toLowerCase() === memberName.toLowerCase())) {
         const nextDeliv = [...deliv, memberName];
         await db.run('UPDATE messages SET delivered_to = ? WHERE id = ?', JSON.stringify(nextDeliv), row.id);
-        updated.push({ id: row.id, delivered_to: nextDeliv, read_by: parseListField(row.read_by) });
+        updated.push({
+          id: row.id,
+          delivered_to: nextDeliv,
+          read_by: parseListField(row.read_by),
+          read_timestamps: parseObjectField(row.read_timestamps),
+        });
       }
     }
     if (updated.length > 0) {
@@ -1453,13 +1467,13 @@ io.on('connection', (socket) => {
       const isGroup = !channel || channel === 'group';
       const rows = isGroup
         ? await db.all(
-            `SELECT id, delivered_to, read_by FROM messages
+            `SELECT id, delivered_to, read_by, read_timestamps FROM messages
              WHERE room_code = ? AND recipient IS NULL AND lower(sender) != lower(?)`,
             code,
             cleanReader
           )
         : await db.all(
-            `SELECT id, delivered_to, read_by FROM messages
+            `SELECT id, delivered_to, read_by, read_timestamps FROM messages
              WHERE room_code = ? AND lower(sender) = lower(?) AND lower(recipient) = lower(?)`,
             code,
             channel,
@@ -1470,6 +1484,7 @@ io.on('connection', (socket) => {
       for (const row of rows) {
         const deliv = parseListField(row.delivered_to);
         const reads = parseListField(row.read_by);
+        const readTimestamps = parseObjectField(row.read_timestamps);
         let changed = false;
         if (!deliv.some((n) => n.toLowerCase() === cleanReader.toLowerCase())) {
           deliv.push(cleanReader);
@@ -1477,16 +1492,23 @@ io.on('connection', (socket) => {
         }
         if (!reads.some((n) => n.toLowerCase() === cleanReader.toLowerCase())) {
           reads.push(cleanReader);
+          readTimestamps[cleanReader] = Date.now();
           changed = true;
         }
         if (changed) {
           await db.run(
-            'UPDATE messages SET delivered_to = ?, read_by = ? WHERE id = ?',
+            'UPDATE messages SET delivered_to = ?, read_by = ?, read_timestamps = ? WHERE id = ?',
             JSON.stringify(deliv),
             JSON.stringify(reads),
+            JSON.stringify(readTimestamps),
             row.id
           );
-          updated.push({ id: row.id, delivered_to: deliv, read_by: reads });
+          updated.push({
+            id: row.id,
+            delivered_to: deliv,
+            read_by: reads,
+            read_timestamps: readTimestamps,
+          });
         }
       }
       if (updated.length > 0) {

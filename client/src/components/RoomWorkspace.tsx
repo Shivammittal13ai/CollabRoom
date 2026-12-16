@@ -319,12 +319,16 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
       }
     };
 
-    const onChatReceipts = (updates: Array<{ id: string; delivered_to: string[]; read_by: string[] }>) => {
+    const onChatReceipts = (
+      updates: Array<{ id: string; delivered_to: string[]; read_by: string[]; read_timestamps?: Record<string, number> }>
+    ) => {
       const map = new Map(updates.map((u) => [u.id, u]));
       setMessages((prev) =>
         prev.map((m) => {
           const u = map.get(m.id);
-          return u ? { ...m, delivered_to: u.delivered_to, read_by: u.read_by } : m;
+          return u
+            ? { ...m, delivered_to: u.delivered_to, read_by: u.read_by, read_timestamps: u.read_timestamps ?? m.read_timestamps }
+            : m;
         })
       );
     };

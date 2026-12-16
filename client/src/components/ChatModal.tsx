@@ -132,6 +132,11 @@ function parseReactions(val?: string | Record<string, string[]>): Record<string,
   try { return JSON.parse(val || '{}'); } catch { return {}; }
 }
 
+function parseReadTimestamps(val?: string | Record<string, number>): Record<string, number> {
+  if (val && typeof val === 'object') return val;
+  try { return JSON.parse(val || '{}'); } catch { return {}; }
+}
+
 function MessageTicks({ message, myName, lightBg = false }: { message: ChatMessage; myName: string; lightBg?: boolean }) {
   const me = myName.toLowerCase();
   const readBy = parseList(message.read_by).filter((n) => n.toLowerCase() !== me);
@@ -1147,29 +1152,63 @@ export function ChatModal({
             )}
 
             {/* Message Info Sub-panel */}
-            {infoMsg && (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                style={{
-                  marginTop: 8,
-                  padding: 12,
-                  borderRadius: 12,
-                  background: 'var(--bg-card)',
-                  border: '1px solid var(--border-strong)',
-                  fontSize: '0.82rem',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontWeight: 600 }}>
-                  <span>Message Info</span>
-                  <button type="button" className="btn btn-sm" style={{ padding: '2px 6px' }} onClick={() => setInfoMsg(null)}>
-                    <X size={13} />
-                  </button>
+            {infoMsg && (() => {
+              const liveInfoMsg = messages.find((m) => m.id === infoMsg.id) || infoMsg;
+              const deliveredList = parseList(liveInfoMsg.delivered_to);
+              const readList = parseList(liveInfoMsg.read_by);
+              const readTsMap = parseReadTimestamps(liveInfoMsg.read_timestamps);
+              const getReadTime = (name: string) => {
+                const direct = readTsMap[name];
+                if (direct) return direct;
+                const foundKey = Object.keys(readTsMap).find((k) => k.toLowerCase() === name.toLowerCase());
+                return foundKey ? readTsMap[foundKey] : undefined;
+              };
+              return (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    marginTop: 8,
+                    padding: 12,
+                    borderRadius: 12,
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border-strong)',
+                    fontSize: '0.82rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, fontWeight: 600 }}>
+                    <span>Message Info</span>
+                    <button type="button" className="btn btn-sm" style={{ padding: '2px 6px' }} onClick={() => setInfoMsg(null)}>
+                      <X size={13} />
+                    </button>
+                  </div>
+                  <div>Sent: {new Date(liveInfoMsg.created_at).toLocaleString()}</div>
+                  <div>Delivered to: {deliveredList.join(', ') || 'Pending'}</div>
+                  <div>
+                    Read by:{' '}
+                    {readList.length === 0 ? (
+                      'Not yet'
+                    ) : (
+                      <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 2, paddingLeft: 8 }}>
+                        {readList.map((reader) => {
+                          const ts = getReadTime(reader);
+                          return (
+                            <div key={reader} style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                              <span style={{ fontWeight: 600 }}>{reader}</span>
+                              <span style={{ color: 'var(--text-muted)', fontSize: '0.76rem' }}>
+                                {ts ? new Date(ts).toLocaleString() : 'Read'}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div>Sent: {new Date(infoMsg.created_at).toLocaleString()}</div>
-                <div>Delivered to: {parseList(infoMsg.delivered_to).join(', ') || 'Pending'}</div>
-                <div>Read by: {parseList(infoMsg.read_by).join(', ') || 'Not yet'}</div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Forward Picker Sub-panel */}
             {forwardMsg && (

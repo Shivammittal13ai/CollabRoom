@@ -129,6 +129,7 @@ export interface ChatMessage {
   body: string;
   delivered_to?: string | string[];
   read_by?: string | string[];
+  read_timestamps?: string | Record<string, number>;
   reactions?: string | Record<string, string[]>;
   reply_to_id?: string | null;
   reply_to_sender?: string | null;

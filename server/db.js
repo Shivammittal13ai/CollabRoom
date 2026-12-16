@@ -124,6 +124,7 @@ const SCHEMA_SQL = `
     body TEXT NOT NULL DEFAULT '',
     delivered_to TEXT NOT NULL DEFAULT '[]',
     read_by TEXT NOT NULL DEFAULT '[]',
+    read_timestamps TEXT NOT NULL DEFAULT '{}',
     reactions TEXT NOT NULL DEFAULT '{}',
     reply_to_id TEXT,
     reply_to_sender TEXT,
@@ -156,6 +157,7 @@ export async function initDb() {
     await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_url TEXT`);
     await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS delivered_to TEXT NOT NULL DEFAULT '[]'`);
     await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS read_by TEXT NOT NULL DEFAULT '[]'`);
+    await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS read_timestamps TEXT NOT NULL DEFAULT '{}'`);
     await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS reactions TEXT NOT NULL DEFAULT '{}'`);
     await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS reply_to_id TEXT`);
     await pgPool.query(`ALTER TABLE messages ADD COLUMN IF NOT EXISTS reply_to_sender TEXT`);
@@ -189,6 +191,7 @@ export async function initDb() {
     safeAlter(`ALTER TABLE messages ADD COLUMN media_url TEXT`);
     safeAlter(`ALTER TABLE messages ADD COLUMN delivered_to TEXT NOT NULL DEFAULT '[]'`);
     safeAlter(`ALTER TABLE messages ADD COLUMN read_by TEXT NOT NULL DEFAULT '[]'`);
+    safeAlter(`ALTER TABLE messages ADD COLUMN read_timestamps TEXT NOT NULL DEFAULT '{}'`);
     safeAlter(`ALTER TABLE messages ADD COLUMN reactions TEXT NOT NULL DEFAULT '{}'`);
     safeAlter(`ALTER TABLE messages ADD COLUMN reply_to_id TEXT`);
     safeAlter(`ALTER TABLE messages ADD COLUMN reply_to_sender TEXT`);
