@@ -119,6 +119,16 @@ function playNotificationChime() {
   playToneSequence([660, 880], 0.12, 'sine');
 }
 
+function playGroupMessageSound() {
+  // Crisp WhatsApp-style double-pop (B5 -> E6), distinct from join/leave
+  playToneSequence([987.77, 1318.51], 0.075, 'sine');
+}
+
+function playDmMessageSound() {
+  // Distinct warm two-tone ping for Private DMs & Private Groups (A5 -> D6)
+  playToneSequence([880, 1174.66], 0.085, 'triangle');
+}
+
 function playJoinSound() {
   // Bright ascending chime (C5 -> E5 -> G5)
   playToneSequence([523.25, 659.25, 783.99], 0.11, 'sine');
@@ -495,7 +505,10 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
                     ? `📣 ${msg.sender} mentioned you: ${msg.body.slice(0, 40)}`
                     : `${msg.sender}: ${msg.body.slice(0, 40)}`
             );
-            if (soundEnabledRef.current) playNotificationChime();
+            if (soundEnabledRef.current) {
+              if (msg.recipient) playDmMessageSound();
+              else playGroupMessageSound();
+            }
           }
         }
       }
