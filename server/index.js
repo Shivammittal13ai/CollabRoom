@@ -394,6 +394,26 @@ app.get('/api/rooms/:code', verifyRoomAccess, async (req, res) => {
   });
 });
 
+// Delete Room (Admin / Creator only)
+app.delete('/api/rooms/:code', verifyRoomAccess, requireRole('admin'), async (req, res) => {
+  const code = req.room.code;
+  const items = await db.all('SELECT file_path, thumb_path, storage_provider FROM items WHERE room_code = ?', code);
+  const versions = await db.all('SELECT file_path FROM item_versions WHERE room_code = ?', code);
+
+  await db.run('DELETE FROM rooms WHERE code = ?', code);
+
+  for (const item of items) {
+    await deleteFromStorage(uploadsRoot, item.storage_provider, item.file_path).catch(() => {});
+    if (item.thumb_path) fs.unlink(path.join(uploadsRoot, item.thumb_path), () => {});
+  }
+  for (const v of versions) {
+    if (v.file_path) fs.unlink(path.join(uploadsRoot, v.file_path), () => {});
+  }
+
+  io.to(code).emit('room:deleted', { code, deletedBy: req.memberName });
+  res.json({ deleted: code });
+});
+
 // Room settings & Cloud Storage config (Admin only)
 app.patch('/api/rooms/:code/settings', verifyRoomAccess, requireRole('admin'), async (req, res) => {
   const { requireApproval, defaultRole, storageMode, cloudConfig } = req.body || {};

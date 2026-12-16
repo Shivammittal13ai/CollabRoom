@@ -78,6 +78,14 @@ export const api = {
     }>(`/api/rooms/${encodeURIComponent(code)}`, {}, auth);
   },
 
+  deleteRoom(code: string, auth: AuthContext) {
+    return request<{ deleted: string }>(
+      `/api/rooms/${encodeURIComponent(code)}`,
+      { method: 'DELETE' },
+      auth
+    );
+  },
+
   updateRoomSettings(
     code: string,
     settings: {

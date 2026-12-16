@@ -58,6 +58,7 @@ interface RoomWorkspaceProps {
   theme: ThemeId;
   onChangeTheme: (theme: ThemeId) => void;
   onLeave: () => void;
+  onRoomDeleted: (code: string) => void;
 }
 
 function playToneSequence(freqs: number[], durationSec = 0.11, wave: OscillatorType = 'sine') {
@@ -94,7 +95,7 @@ function playLeaveSound() {
   playToneSequence([659.25, 523.25, 392.0], 0.13, 'triangle');
 }
 
-export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWorkspaceProps) {
+export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDeleted }: RoomWorkspaceProps) {
   const auth: AuthContext = useMemo(
     () => ({ memberName: session.memberName, passcode: session.passcode }),
     [session.memberName, session.passcode]
@@ -338,6 +339,10 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
     const onChatDeleted = ({ id }: { id: string }) => {
       setMessages((prev) => prev.filter((m) => m.id !== id));
     };
+    const onRoomDeletedEvent = ({ code, deletedBy }: { code: string; deletedBy?: string }) => {
+      alert(`Room ${code} was deleted by ${deletedBy || 'Admin'}.`);
+      onRoomDeleted(code);
+    };
 
     socket.on('connect', joinRoom);
     socket.on('room:presence', onPresence);
@@ -355,6 +360,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
     socket.on('chat:receipts_updated', onChatReceipts);
     socket.on('chat:message_updated', onChatUpdated);
     socket.on('chat:message_deleted', onChatDeleted);
+    socket.on('room:deleted', onRoomDeletedEvent);
 
     return () => {
       mounted = false;
@@ -374,6 +380,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
       socket.off('chat:receipts_updated', onChatReceipts);
       socket.off('chat:message_updated', onChatUpdated);
       socket.off('chat:message_deleted', onChatDeleted);
+      socket.off('room:deleted', onRoomDeletedEvent);
     };
   }, [session.code, session.memberName, auth, showToast]);
 
@@ -1066,6 +1073,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave }: RoomWo
             setCloudStatus(s.cloudStatus);
           }}
           onMembersUpdated={setRoomMembers}
+          onRoomDeleted={() => onRoomDeleted(room.code)}
         />
       )}
 

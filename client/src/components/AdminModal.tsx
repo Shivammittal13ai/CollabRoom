@@ -18,6 +18,7 @@ interface AdminModalProps {
     cloudStatus: CloudStatus;
   }) => void;
   onMembersUpdated: (members: RoomMember[]) => void;
+  onRoomDeleted: () => void;
 }
 
 export function AdminModal({
@@ -29,6 +30,7 @@ export function AdminModal({
   auth,
   onSettingsUpdated,
   onMembersUpdated,
+  onRoomDeleted,
 }: AdminModalProps) {
   const [invites, setInvites] = useState<InviteLink[]>([]);
   const [inviteRole, setInviteRole] = useState<'editor' | 'viewer'>('editor');
@@ -36,6 +38,8 @@ export function AdminModal({
   const [maxUses, setMaxUses] = useState<string>('');
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [confirmDeleteRoom, setConfirmDeleteRoom] = useState(false);
+  const [deletingRoom, setDeletingRoom] = useState(false);
 
   // Cloud S3 / R2 config state
   const [endpoint, setEndpoint] = useState(cloudStatus?.endpoint || '');
@@ -379,6 +383,67 @@ export function AdminModal({
                   </div>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Danger Zone: Delete Room */}
+          <div
+            style={{
+              padding: 14,
+              borderRadius: 12,
+              background: 'rgba(239, 68, 68, 0.08)',
+              border: '1px solid rgba(239, 68, 68, 0.3)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#fca5a5' }}>Delete This Room</div>
+                <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                  Permanently deletes this room, all files, folders, and chat history for everyone.
+                </div>
+              </div>
+              {!confirmDeleteRoom ? (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  onClick={() => setConfirmDeleteRoom(true)}
+                >
+                  <Trash2 size={14} /> Delete Room
+                </button>
+              ) : (
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={deletingRoom}
+                    onClick={() => setConfirmDeleteRoom(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    disabled={deletingRoom}
+                    onClick={async () => {
+                      setDeletingRoom(true);
+                      setError('');
+                      try {
+                        await api.deleteRoom(room.code, auth);
+                        onClose();
+                        onRoomDeleted();
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Failed to delete room');
+                        setDeletingRoom(false);
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} /> {deletingRoom ? 'Deleting...' : 'Confirm Delete'}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

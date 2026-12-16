@@ -83,6 +83,14 @@ export function App() {
     window.history.replaceState({}, '', url.toString());
   }
 
+  function handleRoomDeleted(code: string) {
+    const upper = code.toUpperCase();
+    const updated = recentSessions.filter((s) => s.code.toUpperCase() !== upper);
+    setRecentSessions(updated);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    handleLeave();
+  }
+
   if (activeSession) {
     return (
       <RoomWorkspace
@@ -90,6 +98,7 @@ export function App() {
         theme={theme}
         onChangeTheme={setTheme}
         onLeave={handleLeave}
+        onRoomDeleted={handleRoomDeleted}
       />
     );
   }
