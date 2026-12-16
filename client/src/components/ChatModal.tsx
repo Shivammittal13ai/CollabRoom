@@ -225,6 +225,15 @@ export function ChatModal({
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
   const [showStarredOnly, setShowStarredOnly] = useState(false);
   const [showChatInfoPanel, setShowChatInfoPanel] = useState(false);
+  const clearStorageKey = `collabroom_cleared_${roomCode}_${auth.memberName.toLowerCase()}`;
+  const [clearedAtByChannel, setClearedAtByChannel] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem(`collabroom_cleared_${roomCode}_${auth.memberName.toLowerCase()}`);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -317,21 +326,25 @@ export function ChatModal({
   }
 
   const visibleMessages = useMemo(() => {
-    if (activeChannel === 'group') {
-      return messages.filter((m) => !m.recipient);
-    }
-    if (activeChannel.startsWith('group:')) {
-      return messages.filter((m) => m.recipient === activeChannel);
-    }
-    const target = activeChannel.toLowerCase();
-    const me = auth.memberName.toLowerCase();
-    return messages.filter((m) => {
-      if (!m.recipient || m.recipient.startsWith('group:')) return false;
-      const s = m.sender.toLowerCase();
-      const r = m.recipient.toLowerCase();
-      return (s === me && r === target) || (s === target && r === me);
-    });
-  }, [messages, activeChannel, auth.memberName]);
+    const channelKey = activeChannel.toLowerCase();
+    const clearedAt = clearedAtByChannel[channelKey] || 0;
+    const byChannel =
+      activeChannel === 'group'
+        ? messages.filter((m) => !m.recipient)
+        : activeChannel.startsWith('group:')
+          ? messages.filter((m) => m.recipient === activeChannel)
+          : (() => {
+              const target = activeChannel.toLowerCase();
+              const me = auth.memberName.toLowerCase();
+              return messages.filter((m) => {
+                if (!m.recipient || m.recipient.startsWith('group:')) return false;
+                const s = m.sender.toLowerCase();
+                const r = m.recipient.toLowerCase();
+                return (s === me && r === target) || (s === target && r === me);
+              });
+            })();
+    return clearedAt > 0 ? byChannel.filter((m) => (m.created_at || 0) > clearedAt) : byChannel;
+  }, [messages, activeChannel, auth.memberName, clearedAtByChannel]);
 
   const pinnedMessages = useMemo(
     () => visibleMessages.filter((m) => Boolean(m.pinned)),
@@ -846,6 +859,28 @@ export function ChatModal({
                     <span className="nav-item-left" style={{ gap: 8 }}>
                       <ChevronDown size={14} />
                       <span>Jump to latest</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="nav-item"
+                    style={{ fontSize: '0.82rem', padding: '7px 10px', color: '#f87171' }}
+                    onClick={() => {
+                      setShowHeaderMenu(false);
+                      if (!window.confirm('Clear all messages in this chat for you?')) return;
+                      const key = activeChannel.toLowerCase();
+                      const next = { ...clearedAtByChannel, [key]: Date.now() };
+                      setClearedAtByChannel(next);
+                      try {
+                        localStorage.setItem(clearStorageKey, JSON.stringify(next));
+                      } catch {
+                        // ignore storage quota errors
+                      }
+                    }}
+                  >
+                    <span className="nav-item-left" style={{ gap: 8 }}>
+                      <Trash2 size={14} />
+                      <span>Clear chat</span>
                     </span>
                   </button>
                   {activePrivateGroup &&
