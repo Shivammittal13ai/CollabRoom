@@ -526,10 +526,22 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
   );
 
   const canEdit = myRole === 'admin' || myRole === 'editor';
+  const maxUploadMb = room?.storageMode === 's3' ? 50 : 250;
 
   async function handleUploadFiles(fileList: FileList | File[]) {
     if (!canEdit) return;
-    const files = Array.from(fileList);
+    const rawFiles = Array.from(fileList);
+    if (!rawFiles.length) return;
+
+    const maxBytes = maxUploadMb * 1024 * 1024;
+    const oversized = rawFiles.filter((f) => f.size > maxBytes);
+    const files = rawFiles.filter((f) => f.size <= maxBytes);
+    if (oversized.length > 0) {
+      const names = oversized
+        .map((f) => `"${f.name}" (${(f.size / (1024 * 1024)).toFixed(1)} MB)`)
+        .join(', ');
+      setError(`File size limit exceeded: ${names}. Maximum allowed size is ${maxUploadMb} MB per file.`);
+    }
     if (!files.length) return;
 
     const targetFolder =
@@ -559,7 +571,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
     }
 
     setUploading(true);
-    setError('');
+    if (oversized.length === 0) setError('');
 
     const queuedUploads: UploadingItem[] = files.map((file) => {
       const kind = classifyClientFile(file);
@@ -1101,9 +1113,9 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
                     ? 'Uploading, auto-tagging & checking duplicates...'
                     : 'Drag & drop pics, videos, or any files here'}
                 </div>
-                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
                   <Sparkles size={13} color="var(--accent)" />
-                  Auto-tagged, EXIF-indexed, duplicate-checked &amp; offline-ready
+                  Auto-tagged, EXIF-indexed, duplicate-checked &amp; offline-ready · Max {maxUploadMb} MB per file
                 </div>
                 <button
                   type="button"

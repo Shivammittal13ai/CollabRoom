@@ -600,7 +600,20 @@ app.post('/api/rooms/:code/items', verifyRoomAccess, requireRole('editor'), uplo
       }
     }
 
-    const stored = await uploadToCloudIfEnabled(req.room.storage_mode, fullPath, relPath, file.mimetype);
+    let stored;
+    try {
+      stored = await uploadToCloudIfEnabled(req.room.storage_mode, fullPath, relPath, file.mimetype);
+    } catch (cloudErr) {
+      fs.unlink(fullPath, () => {});
+      if (thumbPath) fs.unlink(path.join(uploadsRoot, thumbPath), () => {});
+      const errMsg = cloudErr?.message || 'Cloud storage upload failed';
+      const isTooLarge = /too large|entity.*large|413|exceeded|maximum/i.test(errMsg);
+      return res.status(isTooLarge ? 413 : 502).json({
+        error: isTooLarge
+          ? 'File exceeds cloud storage size limit (max 50 MB on Supabase Free tier).'
+          : `Cloud upload failed: ${errMsg}`,
+      });
+    }
 
     await db.run(
       `INSERT INTO items (
@@ -1723,6 +1736,16 @@ io.on('connection', (socket) => {
       socket.to(socket.data.collabChannel).emit('collab:cursor_leave', { socketId: socket.id });
     }
   });
+});
+
+app.use((err, _req, res, next) => {
+  if (err && err.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({ error: 'File too large. Maximum allowed upload size is 250 MB.' });
+  }
+  if (err) {
+    return res.status(err.status || 500).json({ error: err.message || 'Server error' });
+  }
+  next();
 });
 
 const clientDist = path.join(__dirname, '..', 'client', 'dist');
