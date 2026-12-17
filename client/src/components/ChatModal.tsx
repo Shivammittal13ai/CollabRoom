@@ -1835,22 +1835,34 @@ export function ChatModal({
             <div className="chat-sidebar-section">
               <div
                 className="sidebar-section-title"
-                style={{ paddingLeft: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+                style={{ paddingLeft: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, whiteSpace: 'nowrap' }}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <Lock size={11} /> Private Groups {chatGroups.length > 0 && <span style={{ opacity: 0.7 }}>({chatGroups.length})</span>}
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                  <Lock size={11} style={{ flexShrink: 0 }} />
+                  <span>Private Groups</span>
+                  {chatGroups.length > 0 && <span style={{ opacity: 0.65 }}>· {chatGroups.length}</span>}
                 </span>
                 <button
                   type="button"
                   className="btn btn-sm"
-                  style={{ padding: '2px 6px', fontSize: '0.7rem', gap: 3 }}
+                  style={{
+                    width: 22,
+                    height: 22,
+                    padding: 0,
+                    borderRadius: 7,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
                   onClick={() => {
                     setShowCreateGroup((v) => !v);
                     setGroupError(null);
                   }}
-                  title="Create a Private Group"
+                  title="New Private Group"
+                  aria-label="New Private Group"
                 >
-                  <Plus size={11} /> New
+                  <Plus size={13} />
                 </button>
               </div>
 
