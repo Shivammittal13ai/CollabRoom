@@ -1084,12 +1084,28 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       {roomSidebarOpen && <aside className="sidebar">
         <div className="brand-row">
           <div className="brand-title">
-            <Layers size={20} color="var(--accent)" />
+            <span
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: 8,
+                background: 'linear-gradient(135deg, var(--accent), #4f46e5)',
+                color: '#fff',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                boxShadow: '0 4px 12px rgba(99, 102, 241, 0.3)',
+                flexShrink: 0,
+              }}
+            >
+              <Layers size={15} />
+            </span>
             <span>CollabRoom</span>
           </div>
           <button
             type="button"
             className="btn btn-sm"
+            style={{ padding: '5px 7px' }}
             onClick={() => {
               getSocket().emit('room:leave', { roomCode: session.code, memberName: session.memberName });
               onLeave();
@@ -1100,24 +1116,79 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
           </button>
         </div>
 
-        <div style={{ padding: '0 8px', fontSize: '0.78rem', color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span>
-            <strong>{session.memberName}</strong> ·{' '}
-            <span className="tag-chip" style={{ textTransform: 'capitalize' }}>
-              {myRole}
+        <div
+          style={{
+            padding: '8px 10px',
+            borderRadius: 12,
+            background: 'var(--bg-card)',
+            border: '1px solid var(--border)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <span style={{ position: 'relative', width: 28, height: 28, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+              {session.memberAvatar ? (
+                <img
+                  src={session.memberAvatar}
+                  alt={session.memberName}
+                  style={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover' }}
+                />
+              ) : (
+                <span
+                  style={{
+                    width: 28,
+                    height: 28,
+                    borderRadius: '50%',
+                    background: 'var(--accent-soft)',
+                    color: 'var(--accent-text)',
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {session.memberName.slice(0, 1).toUpperCase()}
+                </span>
+              )}
+              <span
+                style={{
+                  position: 'absolute',
+                  right: -1,
+                  bottom: -1,
+                  width: 8,
+                  height: 8,
+                  borderRadius: '50%',
+                  background: 'var(--success)',
+                  border: '1.5px solid var(--bg-card)',
+                }}
+              />
             </span>
-          </span>
+            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {session.memberName}
+              </span>
+              <span style={{ fontSize: '0.68rem', color: 'var(--accent-text)', textTransform: 'capitalize', fontWeight: 600 }}>
+                {myRole}
+              </span>
+            </div>
+          </div>
           {installPrompt && (
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              style={{ padding: '3px 8px', fontSize: '0.72rem' }}
+              style={{ padding: '4px 8px', fontSize: '0.72rem', flexShrink: 0 }}
               onClick={() => installPrompt.prompt()}
             >
               <Download size={12} /> Install
             </button>
           )}
         </div>
+
+        <div className="sidebar-divider" />
 
         <div>
           <div className="sidebar-section-title">Library</div>
@@ -1127,8 +1198,22 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
               className={`nav-item ${selectedFolder === 'all' ? 'active' : ''}`}
               onClick={() => setSelectedFolder('all')}
             >
-              <span className="nav-item-left">
-                <Layers size={15} />
+              <span className="nav-item-left" style={{ gap: 8 }}>
+                <span
+                  style={{
+                    width: 22,
+                    height: 22,
+                    borderRadius: 7,
+                    background: 'var(--accent-soft)',
+                    color: 'var(--accent-text)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Layers size={13} />
+                </span>
                 <span>All Items</span>
               </span>
               <span className="count-pill">{items.length}</span>
@@ -1138,8 +1223,22 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
               className={`nav-item ${selectedFolder === 'unfiled' ? 'active' : ''}`}
               onClick={() => setSelectedFolder('unfiled')}
             >
-              <span className="nav-item-left">
-                <FolderIcon size={15} />
+              <span className="nav-item-left" style={{ gap: 8 }}>
+                <span
+                  style={{
+                    width: 22,
+                    height: 22,
+                    borderRadius: 7,
+                    background: 'rgba(255,255,255,0.06)',
+                    color: 'var(--text-muted)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <FolderIcon size={13} />
+                </span>
                 <span>Unfiled</span>
               </span>
               <span className="count-pill">
@@ -1152,8 +1251,22 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
                 className={`nav-item ${selectedFolder === 'pending' ? 'active' : ''}`}
                 onClick={() => setSelectedFolder('pending')}
               >
-                <span className="nav-item-left">
-                  <Clock size={15} color="#fde047" />
+                <span className="nav-item-left" style={{ gap: 8 }}>
+                  <span
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: 7,
+                      background: 'rgba(253, 224, 71, 0.14)',
+                      color: '#fde047',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Clock size={13} />
+                  </span>
                   <span>Moderation Queue</span>
                 </span>
                 <span className="count-pill" style={{ color: '#fde047' }}>
@@ -1167,8 +1280,22 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
                 className={`nav-item ${selectedFolder === 'duplicates' ? 'active' : ''}`}
                 onClick={() => setSelectedFolder('duplicates')}
               >
-                <span className="nav-item-left">
-                  <CopyCheck size={15} color="#fdba74" />
+                <span className="nav-item-left" style={{ gap: 8 }}>
+                  <span
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: 7,
+                      background: 'rgba(253, 186, 116, 0.14)',
+                      color: '#fdba74',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <CopyCheck size={13} />
+                  </span>
                   <span>Similar / Duplicates</span>
                 </span>
                 <span className="count-pill" style={{ color: '#fdba74' }}>
@@ -1179,6 +1306,8 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
           </div>
         </div>
 
+        <div className="sidebar-divider" />
+
         <div>
           <div className="sidebar-section-title">Room</div>
           <div className="nav-list">
@@ -1187,8 +1316,22 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
               className={`nav-item ${showMembers ? 'active' : ''}`}
               onClick={() => setShowMembers(true)}
             >
-              <span className="nav-item-left">
-                <Users size={15} />
+              <span className="nav-item-left" style={{ gap: 8 }}>
+                <span
+                  style={{
+                    width: 22,
+                    height: 22,
+                    borderRadius: 7,
+                    background: 'rgba(34, 197, 94, 0.14)',
+                    color: '#4ade80',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Users size={13} />
+                </span>
                 <span>Members</span>
               </span>
               <span className="count-pill">
@@ -1198,6 +1341,8 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
           </div>
         </div>
 
+        <div className="sidebar-divider" />
+
         <div>
           <div className="sidebar-section-title">
             <span>Folders / Albums</span>
@@ -1205,9 +1350,18 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
               <button
                 type="button"
                 className="btn btn-sm"
-                style={{ padding: '3px 7px' }}
+                style={{
+                  width: 22,
+                  height: 22,
+                  padding: 0,
+                  borderRadius: 7,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
                 onClick={() => setShowNewFolder((v) => !v)}
                 title="New Folder"
+                aria-label="New Folder"
               >
                 <FolderPlus size={13} />
               </button>
@@ -1230,6 +1384,11 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
           )}
 
           <div className="nav-list">
+            {folders.length === 0 && !showNewFolder && (
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', padding: '4px 8px', opacity: 0.75 }}>
+                No folders yet.
+              </div>
+            )}
             {folders.map((folder) => (
               <div key={folder.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <button
@@ -1237,8 +1396,22 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
                   className={`nav-item ${selectedFolder === folder.id ? 'active' : ''}`}
                   onClick={() => setSelectedFolder(folder.id)}
                 >
-                  <span className="nav-item-left">
-                    <FolderIcon size={15} />
+                  <span className="nav-item-left" style={{ gap: 8 }}>
+                    <span
+                      style={{
+                        width: 22,
+                        height: 22,
+                        borderRadius: 7,
+                        background: 'rgba(255,255,255,0.06)',
+                        color: 'var(--text-muted)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <FolderIcon size={13} />
+                    </span>
                     <span>{folder.name}</span>
                   </span>
                   <span className="count-pill">

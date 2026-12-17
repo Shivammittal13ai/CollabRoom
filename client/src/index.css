@@ -358,10 +358,40 @@ dialog::backdrop {
 .sidebar {
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
-  padding: 18px 14px;
+  padding: 16px 14px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.sidebar::-webkit-scrollbar {
+  width: 5px;
+}
+
+.sidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.2);
+  border-radius: 999px;
+}
+
+.sidebar-divider {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border-strong), transparent);
+  margin: 2px 4px;
+  flex-shrink: 0;
+}
+
+.sidebar .nav-item {
+  border-radius: 10px;
+  transition: background 0.15s ease;
+}
+
+.sidebar .nav-item.active {
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .brand-row {
