@@ -19,6 +19,7 @@ import {
   Image as ImageIcon,
   Layers,
   LogOut,
+  Menu,
   MessageCircle,
   Moon,
   Music,
@@ -185,6 +186,22 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
   const [showZipModal, setShowZipModal] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [roomSidebarOpen, setRoomSidebarOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('collabroom_room_sidebar_open') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const toggleRoomSidebar = () => {
+    setRoomSidebarOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('collabroom_room_sidebar_open', String(next));
+      } catch {}
+      return next;
+    });
+  };
   const muteStorageKey = `collabroom_muted_chats_${session.code}_${session.memberName.toLowerCase()}`;
   const [mutedChannels, setMutedChannels] = useState<Record<string, boolean>>(() => {
     try {
@@ -1063,8 +1080,8 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
   }
 
   return (
-    <div className="workspace">
-      <aside className="sidebar">
+    <div className={`workspace ${roomSidebarOpen ? '' : 'workspace-sidebar-hidden'}`}>
+      {roomSidebarOpen && <aside className="sidebar">
         <div className="brand-row">
           <div className="brand-title">
             <Layers size={20} color="var(--accent)" />
@@ -1243,11 +1260,21 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
             ))}
           </div>
         </div>
-      </aside>
+      </aside>}
 
       <main className="main-area">
         <header className="topbar">
           <div className="room-meta">
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ padding: '5px 8px', flexShrink: 0 }}
+              onClick={toggleRoomSidebar}
+              title={roomSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+              aria-label={roomSidebarOpen ? 'Hide room sidebar' : 'Show room sidebar'}
+            >
+              <Menu size={16} />
+            </button>
             {room?.avatarUrl && (
               <img
                 src={room.avatarUrl}

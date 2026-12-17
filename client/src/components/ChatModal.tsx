@@ -24,6 +24,7 @@ import {
   Info,
   Lock,
   Maximize2,
+  Menu,
   MessageCircle,
   Mic,
   Minimize2,
@@ -293,6 +294,22 @@ export function ChatModal({
     };
   });
   const [miniPos, setMiniPos] = useState<{ x: number; y: number } | null>(null);
+  const [chatSidebarOpen, setChatSidebarOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('collabroom_chat_sidebar_open') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const toggleChatSidebar = () => {
+    setChatSidebarOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('collabroom_chat_sidebar_open', String(next));
+      } catch {}
+      return next;
+    });
+  };
 
   useEffect(() => {
     const onResize = () => {
@@ -1123,6 +1140,29 @@ export function ChatModal({
         title="Drag to move · Double-click to maximize"
       >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ padding: '5px 7px', position: 'relative', flexShrink: 0 }}
+              onClick={toggleChatSidebar}
+              title={chatSidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+              aria-label={chatSidebarOpen ? 'Hide chat sidebar' : 'Show chat sidebar'}
+            >
+              <Menu size={15} />
+              {!chatSidebarOpen && totalUnread > 0 && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: 2,
+                    right: 2,
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: 'var(--accent)',
+                  }}
+                />
+              )}
+            </button>
             <MessageCircle size={18} color="var(--accent)" style={{ flexShrink: 0 }} />
             <h1 id="chat-modal-title" style={{ margin: 0, fontSize: '1.05rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {activeChannel === 'group'
@@ -1464,9 +1504,9 @@ export function ChatModal({
           </div>
         </div>
 
-        <div className="modal-body chat-modal-body">
+        <div className={`modal-body chat-modal-body ${chatSidebarOpen ? '' : 'chat-sidebar-hidden'}`}>
           {/* Left: Channels & Private DMs */}
-          <div className="chat-sidebar">
+          {chatSidebarOpen && <div className="chat-sidebar">
             <div className="chat-sidebar-section">
               <div className="sidebar-section-title" style={{ paddingLeft: 4 }}>Room Channel</div>
               <button
@@ -1771,7 +1811,7 @@ export function ChatModal({
                 })}
               </div>
             </div>
-          </div>
+          </div>}
 
           {/* Right: Messages + Context Menu + Picker */}
           <div

@@ -351,6 +351,10 @@ dialog::backdrop {
   min-height: 100vh;
 }
 
+.workspace.workspace-sidebar-hidden {
+  grid-template-columns: 1fr;
+}
+
 .sidebar {
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
@@ -760,6 +764,11 @@ dialog::backdrop {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+
+.chat-modal-body.chat-sidebar-hidden {
+  grid-template-columns: 1fr !important;
+  grid-template-rows: minmax(0, 1fr) !important;
 }
 
 .chat-sidebar {
