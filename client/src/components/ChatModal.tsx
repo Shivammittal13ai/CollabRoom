@@ -336,16 +336,16 @@ export function ChatModal({
     const startY = e.clientY;
     let baseRect = winRect;
     if (winMode === 'snap-left' || winMode === 'snap-right') {
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const w = Math.min(720, Math.round(vw * 0.65));
-      const h = Math.min(620, Math.round(vh * 0.8));
-      baseRect = {
-        x: Math.max(8, Math.min(e.clientX - Math.round(w / 2), vw - w - 8)),
-        y: Math.max(8, e.clientY - 20),
-        width: w,
-        height: h,
-      };
+      const winEl = e.currentTarget.closest('.chat-floating-window');
+      const rect = winEl?.getBoundingClientRect();
+      if (rect) {
+        baseRect = {
+          x: Math.round(rect.left),
+          y: Math.round(rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        };
+      }
       setWinMode('floating');
       setWinRect(baseRect);
     }
@@ -398,9 +398,14 @@ export function ChatModal({
     e.stopPropagation();
     const startX = e.clientX;
     const startY = e.clientY;
-    const orig = { ...winRect };
+    const winEl = e.currentTarget.closest('.chat-floating-window');
+    const rect = winMode !== 'floating' ? winEl?.getBoundingClientRect() : null;
+    const orig = rect
+      ? { x: Math.round(rect.left), y: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) }
+      : { ...winRect };
     if (winMode !== 'floating') {
       setWinMode('floating');
+      setWinRect(orig);
     }
     const minW = 340;
     const minH = 320;
