@@ -9,6 +9,7 @@ import {
   Lock,
   Maximize2,
   Minus,
+  Music,
   Send,
   X,
 } from 'lucide-react';
@@ -337,26 +338,37 @@ export function MiniChatWidget({
                               alt={refItem.title}
                               style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
                             />
-                          ) : refItem.kind === 'video' && refItem.thumbUrl ? (
-                            <img
-                              src={refItem.thumbUrl}
-                              alt={refItem.title}
-                              style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
-                            />
                           ) : (
                             <div
                               style={{
                                 width: 34,
                                 height: 34,
                                 borderRadius: 6,
-                                background: 'rgba(255,255,255,0.1)',
+                                background:
+                                  refItem.kind === 'video'
+                                    ? 'rgba(99, 102, 241, 0.22)'
+                                    : refItem.kind === 'audio'
+                                      ? 'rgba(168, 85, 247, 0.22)'
+                                      : 'rgba(255,255,255,0.1)',
+                                color:
+                                  refItem.kind === 'video'
+                                    ? '#a5b4fc'
+                                    : refItem.kind === 'audio'
+                                      ? '#d8b4fe'
+                                      : 'inherit',
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
                                 flexShrink: 0,
                               }}
                             >
-                              {refItem.kind === 'video' ? <Film size={16} /> : <FileText size={16} />}
+                              {refItem.kind === 'video' ? (
+                                <Film size={16} />
+                              ) : refItem.kind === 'audio' ? (
+                                <Music size={16} />
+                              ) : (
+                                <FileText size={16} />
+                              )}
                             </div>
                           )}
                           <div style={{ minWidth: 0, flex: 1 }}>

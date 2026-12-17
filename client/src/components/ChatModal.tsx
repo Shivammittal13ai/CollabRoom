@@ -25,6 +25,7 @@ import {
   MessageCircle,
   Mic,
   MoreVertical,
+  Music,
   Paperclip,
   Phone,
   PhoneMissed,
@@ -2214,26 +2215,37 @@ export function ChatModal({
                                     alt={refItem.title}
                                     style={{ width: 38, height: 38, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
                                   />
-                                ) : refItem.kind === 'video' && refItem.thumbUrl ? (
-                                  <img
-                                    src={refItem.thumbUrl}
-                                    alt={refItem.title}
-                                    style={{ width: 38, height: 38, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
-                                  />
                                 ) : (
                                   <div
                                     style={{
                                       width: 38,
                                       height: 38,
                                       borderRadius: 6,
-                                      background: 'rgba(255,255,255,0.1)',
+                                      background:
+                                        refItem.kind === 'video'
+                                          ? 'rgba(99, 102, 241, 0.22)'
+                                          : refItem.kind === 'audio'
+                                            ? 'rgba(168, 85, 247, 0.22)'
+                                            : 'rgba(255,255,255,0.1)',
+                                      color:
+                                        refItem.kind === 'video'
+                                          ? '#a5b4fc'
+                                          : refItem.kind === 'audio'
+                                            ? '#d8b4fe'
+                                            : 'inherit',
                                       display: 'flex',
                                       alignItems: 'center',
                                       justifyContent: 'center',
                                       flexShrink: 0,
                                     }}
                                   >
-                                    {refItem.kind === 'video' ? <Film size={17} /> : <FileText size={17} />}
+                                    {refItem.kind === 'video' ? (
+                                      <Film size={17} />
+                                    ) : refItem.kind === 'audio' ? (
+                                      <Music size={17} />
+                                    ) : (
+                                      <FileText size={17} />
+                                    )}
                                   </div>
                                 )}
                                 <div style={{ minWidth: 0, flex: 1 }}>
