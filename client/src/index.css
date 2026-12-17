@@ -962,6 +962,10 @@ dialog::backdrop {
   border: 1px solid var(--border);
 }
 
+.chat-header-menu-dropdown {
+  right: 0;
+}
+
 .sidebar-mobile-backdrop {
   display: none;
 }
@@ -1171,6 +1175,11 @@ dialog::backdrop {
 }
 
 @media (max-width: 520px) {
+  .chat-header-menu-dropdown {
+    left: -36px;
+    right: auto;
+    max-width: calc(100vw - 28px);
+  }
   .mini-chat-widget {
     left: 8px !important;
     right: 8px !important;

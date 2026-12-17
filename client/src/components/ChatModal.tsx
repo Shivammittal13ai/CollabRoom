@@ -1630,10 +1630,10 @@ export function ChatModal({
 
               {showHeaderMenu && (
                 <div
+                  className="chat-header-menu-dropdown"
                   onClick={(e) => e.stopPropagation()}
                   style={{
                     position: 'absolute',
-                    right: 0,
                     top: 'calc(100% + 6px)',
                     minWidth: 195,
                     background: 'var(--bg-elevated)',
@@ -1641,7 +1641,7 @@ export function ChatModal({
                     borderRadius: 12,
                     padding: 6,
                     boxShadow: '0 14px 36px rgba(0,0,0,0.45)',
-                    zIndex: 60,
+                    zIndex: 80,
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 2,
