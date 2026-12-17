@@ -48,7 +48,7 @@ import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
 import type { ChatGroup, ChatMessage, MemberRole, PresenceMember, RoomItem, RoomMember } from '../types';
 import { Modal } from './Modal';
-import { parseRefItems } from './MiniChatWidget';
+import { parseRefItems, resolveRefKind } from './MiniChatWidget';
 import type { ActiveCallRequest } from './VoiceCallOverlay';
 
 interface ChatModalProps {
@@ -2187,7 +2187,9 @@ export function ChatModal({
                         if (refItems.length === 0) return null;
                         return (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 6 }}>
-                            {refItems.map((refItem) => (
+                            {refItems.map((refItem) => {
+                              const kind = resolveRefKind(refItem);
+                              return (
                               <button
                                 key={refItem.id}
                                 type="button"
@@ -2209,7 +2211,7 @@ export function ChatModal({
                                   textAlign: 'left',
                                 }}
                               >
-                                {refItem.kind === 'image' ? (
+                                {kind === 'image' ? (
                                   <img
                                     src={refItem.url}
                                     alt={refItem.title}
@@ -2222,15 +2224,15 @@ export function ChatModal({
                                       height: 38,
                                       borderRadius: 6,
                                       background:
-                                        refItem.kind === 'video'
+                                        kind === 'video'
                                           ? 'rgba(99, 102, 241, 0.22)'
-                                          : refItem.kind === 'audio'
+                                          : kind === 'audio'
                                             ? 'rgba(168, 85, 247, 0.22)'
                                             : 'rgba(255,255,255,0.1)',
                                       color:
-                                        refItem.kind === 'video'
+                                        kind === 'video'
                                           ? '#a5b4fc'
-                                          : refItem.kind === 'audio'
+                                          : kind === 'audio'
                                             ? '#d8b4fe'
                                             : 'inherit',
                                       display: 'flex',
@@ -2239,9 +2241,9 @@ export function ChatModal({
                                       flexShrink: 0,
                                     }}
                                   >
-                                    {refItem.kind === 'video' ? (
+                                    {kind === 'video' ? (
                                       <Film size={17} />
-                                    ) : refItem.kind === 'audio' ? (
+                                    ) : kind === 'audio' ? (
                                       <Music size={17} />
                                     ) : (
                                       <FileText size={17} />
@@ -2265,7 +2267,8 @@ export function ChatModal({
                                   </div>
                                 </div>
                               </button>
-                            ))}
+                              );
+                            })}
                           </div>
                         );
                       })()}

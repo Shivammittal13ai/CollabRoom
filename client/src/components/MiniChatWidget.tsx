@@ -47,6 +47,17 @@ export function parseRefItems(val?: string | ChatRefItem | ChatRefItem[] | null)
   }
 }
 
+export function resolveRefKind(refItem: ChatRefItem): 'image' | 'video' | 'audio' | 'file' {
+  if (refItem.kind === 'image' || refItem.kind === 'video' || refItem.kind === 'audio') {
+    return refItem.kind;
+  }
+  const name = `${refItem.title || ''} ${refItem.url || ''}`.toLowerCase();
+  if (/\.(mp3|wav|ogg|m4a|aac|flac|opus|wma)(\?|$|\s)/i.test(name)) return 'audio';
+  if (/\.(mp4|mov|mkv|avi|webm|m4v)(\?|$|\s)/i.test(name)) return 'video';
+  if (/\.(png|jpe?g|gif|webp|bmp|svg)(\?|$|\s)/i.test(name)) return 'image';
+  return 'file';
+}
+
 function parseList(val?: string | string[]): string[] {
   if (Array.isArray(val)) return val;
   try { return JSON.parse(val || '[]'); } catch { return []; }
@@ -313,7 +324,9 @@ export function MiniChatWidget({
 
                   {refItems.length > 0 && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 5 }}>
-                      {refItems.map((refItem) => (
+                      {refItems.map((refItem) => {
+                        const kind = resolveRefKind(refItem);
+                        return (
                         <button
                           key={refItem.id}
                           type="button"
@@ -332,7 +345,7 @@ export function MiniChatWidget({
                             textAlign: 'left',
                           }}
                         >
-                          {refItem.kind === 'image' ? (
+                          {kind === 'image' ? (
                             <img
                               src={refItem.url}
                               alt={refItem.title}
@@ -345,15 +358,15 @@ export function MiniChatWidget({
                                 height: 34,
                                 borderRadius: 6,
                                 background:
-                                  refItem.kind === 'video'
+                                  kind === 'video'
                                     ? 'rgba(99, 102, 241, 0.22)'
-                                    : refItem.kind === 'audio'
+                                    : kind === 'audio'
                                       ? 'rgba(168, 85, 247, 0.22)'
                                       : 'rgba(255,255,255,0.1)',
                                 color:
-                                  refItem.kind === 'video'
+                                  kind === 'video'
                                     ? '#a5b4fc'
-                                    : refItem.kind === 'audio'
+                                    : kind === 'audio'
                                       ? '#d8b4fe'
                                       : 'inherit',
                                 display: 'flex',
@@ -362,9 +375,9 @@ export function MiniChatWidget({
                                 flexShrink: 0,
                               }}
                             >
-                              {refItem.kind === 'video' ? (
+                              {kind === 'video' ? (
                                 <Film size={16} />
-                              ) : refItem.kind === 'audio' ? (
+                              ) : kind === 'audio' ? (
                                 <Music size={16} />
                               ) : (
                                 <FileText size={16} />
@@ -388,7 +401,8 @@ export function MiniChatWidget({
                             </div>
                           </div>
                         </button>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
 
