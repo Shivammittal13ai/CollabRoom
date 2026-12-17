@@ -35,6 +35,7 @@ import {
   PanelRight,
   Paperclip,
   Pause,
+  PauseCircle,
   Phone,
   PhoneMissed,
   Pin,
@@ -55,7 +56,7 @@ import {
 } from 'lucide-react';
 import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
-import type { ChatGroup, ChatMessage, MemberRole, PresenceMember, RoomItem, RoomMember } from '../types';
+import type { ChatGroup, ChatMessage, MemberHold, MemberRole, PresenceMember, RoomItem, RoomMember } from '../types';
 import { parseRefItems, resolveRefKind } from './MiniChatWidget';
 import type { ActiveCallRequest } from './VoiceCallOverlay';
 
@@ -80,6 +81,8 @@ interface ChatModalProps {
   onChatGroupCreated?: (group: ChatGroup) => void;
   onChatGroupUpdated?: (group: ChatGroup) => void;
   onChatGroupDeleted?: (groupId: string) => void;
+  holds: MemberHold[];
+  onHoldUpdated?: (hold: MemberHold) => void;
   onStartCall: (req: ActiveCallRequest) => void;
   onOpenMediaRef?: (itemId: string) => void;
 }
@@ -407,6 +410,8 @@ export function ChatModal({
   onChatGroupCreated,
   onChatGroupUpdated,
   onChatGroupDeleted,
+  holds,
+  onHoldUpdated,
   onStartCall,
   onOpenMediaRef,
 }: ChatModalProps) {
@@ -456,6 +461,16 @@ export function ChatModal({
   const [shareHistoryCustomDate, setShareHistoryCustomDate] = useState('');
   const [sharingHistory, setSharingHistory] = useState(false);
   const [shareHistoryError, setShareHistoryError] = useState<string | null>(null);
+
+  // Member Hold panel state
+  const [showHoldPanel, setShowHoldPanel] = useState(false);
+  const [holdTarget, setHoldTarget] = useState('');
+  const [holdDurationPreset, setHoldDurationPreset] = useState<'15m' | '1h' | '6h' | '24h' | 'manual' | 'custom'>('1h');
+  const [holdCustomUntil, setHoldCustomUntil] = useState('');
+  const [holdNotifyMember, setHoldNotifyMember] = useState(false); // default = silent hold
+  const [holdSubmitting, setHoldSubmitting] = useState(false);
+  const [holdError, setHoldError] = useState<string | null>(null);
+  const [unholdChoiceHoldId, setUnholdChoiceHoldId] = useState<string | null>(null);
   const clearStorageKey = `collabroom_cleared_${roomCode}_${auth.memberName.toLowerCase()}`;
   const [clearedAtByChannel, setClearedAtByChannel] = useState<Record<string, number>>(() => {
     try {
@@ -779,6 +794,9 @@ export function ChatModal({
     setShowShareHistoryPanel(false);
     setShareHistoryTargets([]);
     setShareHistoryError(null);
+    setShowHoldPanel(false);
+    setHoldError(null);
+    setUnholdChoiceHoldId(null);
     setShowStarredOnly(false);
     setHeaderSearchQuery('');
     setShowHeaderSearch(false);
@@ -951,6 +969,100 @@ export function ChatModal({
     }
     return [];
   }, [activeChannel, activePrivateGroup, peerNames, auth.memberName]);
+
+  const canManageHolds =
+    myRole === 'admin' ||
+    Boolean(activePrivateGroup && activePrivateGroup.created_by.toLowerCase() === auth.memberName.toLowerCase());
+
+  const channelHolds = useMemo(
+    () => holds.filter((h) => h.channel === activeChannel),
+    [holds, activeChannel]
+  );
+  const activeChannelHolds = useMemo(
+    () => channelHolds.filter((h) => h.status === 'active'),
+    [channelHolds]
+  );
+  const pendingChannelHolds = useMemo(
+    () => channelHolds.filter((h) => h.status === 'pending'),
+    [channelHolds]
+  );
+  const endedChannelHolds = useMemo(
+    () => channelHolds.filter((h) => h.status === 'ended').slice(0, 6),
+    [channelHolds]
+  );
+  const myNotifiedHold = useMemo(
+    () =>
+      activeChannelHolds.find(
+        (h) => h.member_name.toLowerCase() === auth.memberName.toLowerCase() && Boolean(h.notify_member)
+      ) || null,
+    [activeChannelHolds, auth.memberName]
+  );
+
+  const holdCandidates = useMemo(() => {
+    if (activeChannel === 'group') {
+      return members
+        .filter((m) => m.role !== 'admin' && m.member_name.toLowerCase() !== auth.memberName.toLowerCase())
+        .map((m) => m.member_name);
+    }
+    if (activePrivateGroup) {
+      return activePrivateGroup.members.filter((m) => {
+        const lower = m.toLowerCase();
+        if (lower === auth.memberName.toLowerCase()) return false;
+        const memberObj = members.find((rm) => rm.member_name.toLowerCase() === lower);
+        if (memberObj?.role === 'admin') return false;
+        if (myRole !== 'admin' && lower === activePrivateGroup.created_by.toLowerCase()) return false;
+        return true;
+      });
+    }
+    return [];
+  }, [activeChannel, activePrivateGroup, members, auth.memberName, myRole]);
+
+  async function handlePlaceOrRequestHold(e: FormEvent) {
+    e.preventDefault();
+    if (holdSubmitting) return;
+    const target = holdTarget || holdCandidates[0] || '';
+    if (!target) {
+      setHoldError('Select a member.');
+      return;
+    }
+    let durationMs: number | null = null;
+    let holdUntil: number | null = null;
+    if (holdDurationPreset === '15m') durationMs = 15 * 60 * 1000;
+    else if (holdDurationPreset === '1h') durationMs = 60 * 60 * 1000;
+    else if (holdDurationPreset === '6h') durationMs = 6 * 60 * 60 * 1000;
+    else if (holdDurationPreset === '24h') durationMs = 24 * 60 * 60 * 1000;
+    else if (holdDurationPreset === 'custom') {
+      const parsed = holdCustomUntil ? new Date(holdCustomUntil).getTime() : NaN;
+      if (!Number.isFinite(parsed) || parsed <= Date.now()) {
+        setHoldError('Choose a future date & time.');
+        return;
+      }
+      holdUntil = parsed;
+    }
+
+    setHoldError(null);
+    setHoldSubmitting(true);
+    try {
+      const created = await api.createHold(
+        roomCode,
+        {
+          channel: activeChannel,
+          memberName: target,
+          durationMs,
+          holdUntil,
+          notifyMember: holdNotifyMember,
+        },
+        auth
+      );
+      onHoldUpdated?.(created);
+      setHoldTarget('');
+      setHoldNotifyMember(false);
+    } catch (err) {
+      setHoldError(err instanceof Error ? err.message : 'Failed to create hold');
+    } finally {
+      setHoldSubmitting(false);
+    }
+  }
 
   function toggleShareHistoryTarget(name: string) {
     setShareHistoryError(null);
@@ -1596,6 +1708,7 @@ export function ChatModal({
                       style={{ fontSize: '0.82rem', padding: '7px 10px' }}
                       onClick={() => {
                         setShowShareHistoryPanel((v) => !v);
+                        setShowHoldPanel(false);
                         setShowAddMembersPanel(false);
                         setShowChatInfoPanel(false);
                         setShareHistoryError(null);
@@ -1607,6 +1720,38 @@ export function ChatModal({
                         <History size={14} />
                         <span>Send group history</span>
                       </span>
+                    </button>
+                  )}
+                  {(activeChannel === 'group' || Boolean(activePrivateGroup)) && (
+                    <button
+                      type="button"
+                      className="nav-item"
+                      style={{ fontSize: '0.82rem', padding: '7px 10px' }}
+                      onClick={() => {
+                        setShowHoldPanel((v) => !v);
+                        setShowShareHistoryPanel(false);
+                        setShowAddMembersPanel(false);
+                        setShowChatInfoPanel(false);
+                        setHoldError(null);
+                        setShowHeaderMenu(false);
+                      }}
+                    >
+                      <span className="nav-item-left" style={{ gap: 8 }}>
+                        <PauseCircle size={14} color={activeChannelHolds.length > 0 ? '#f59e0b' : undefined} />
+                        <span>Member Hold</span>
+                      </span>
+                      {(pendingChannelHolds.length > 0 || activeChannelHolds.length > 0) && (
+                        <span
+                          className="count-pill"
+                          style={{
+                            background: pendingChannelHolds.length > 0 ? '#f59e0b' : 'var(--accent-soft)',
+                            color: pendingChannelHolds.length > 0 ? '#111827' : 'var(--accent-text)',
+                            fontSize: '0.68rem',
+                          }}
+                        >
+                          {pendingChannelHolds.length > 0 ? `${pendingChannelHolds.length} req` : activeChannelHolds.length}
+                        </span>
+                      )}
                     </button>
                   )}
                   <button
@@ -2614,6 +2759,366 @@ export function ChatModal({
                 )}
               </form>
             )}
+            {/* Visible Hold Banner (ONLY shown if notify_member is enabled; silent holds show nothing) */}
+            {myNotifiedHold && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '7px 12px',
+                  marginBottom: 8,
+                  borderRadius: 10,
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid rgba(245, 158, 11, 0.4)',
+                  color: '#fbbf24',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                }}
+              >
+                <PauseCircle size={14} style={{ flexShrink: 0 }} />
+                <span>
+                  You are currently on hold in this group
+                  {myNotifiedHold.hold_until
+                    ? ` until ${new Date(myNotifiedHold.hold_until).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+                    : ' until unheld by Admin'}
+                  .
+                </span>
+              </div>
+            )}
+
+            {/* Member Hold Management Panel (Common Group & Private Groups) */}
+            {showHoldPanel && (activeChannel === 'group' || Boolean(activePrivateGroup)) && (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  marginBottom: 8,
+                  borderRadius: 12,
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-strong)',
+                  fontSize: '0.8rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                  maxHeight: 300,
+                  overflowY: 'auto',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <PauseCircle size={14} color="#f59e0b" />
+                    Member Hold ({activePrivateGroup ? activePrivateGroup.name : 'Group Chat'})
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    style={{ padding: '2px 6px' }}
+                    onClick={() => setShowHoldPanel(false)}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+
+                {/* Place Hold / Request Hold Form */}
+                <form
+                  onSubmit={handlePlaceOrRequestHold}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    padding: 8,
+                    borderRadius: 10,
+                    background: 'var(--bg-elevated)',
+                    border: '1px solid var(--border)',
+                  }}
+                >
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                    <select
+                      className="input"
+                      style={{ flex: 1, minWidth: 130, fontSize: '0.76rem', padding: '4px 8px' }}
+                      value={holdTarget || holdCandidates[0] || ''}
+                      onChange={(e) => setHoldTarget(e.target.value)}
+                    >
+                      {holdCandidates.length === 0 && <option value="">No eligible members</option>}
+                      {holdCandidates.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      className="input"
+                      style={{ width: 'auto', fontSize: '0.76rem', padding: '4px 8px' }}
+                      value={holdDurationPreset}
+                      onChange={(e) => setHoldDurationPreset(e.target.value as typeof holdDurationPreset)}
+                    >
+                      <option value="15m">15 minutes</option>
+                      <option value="1h">1 hour</option>
+                      <option value="6h">6 hours</option>
+                      <option value="24h">24 hours</option>
+                      <option value="manual">Manual (Until Unheld)</option>
+                      <option value="custom">Custom Date & Time...</option>
+                    </select>
+                    {holdDurationPreset === 'custom' && (
+                      <input
+                        type="datetime-local"
+                        className="input"
+                        style={{ width: 'auto', fontSize: '0.75rem', padding: '4px 8px' }}
+                        value={holdCustomUntil}
+                        onChange={(e) => setHoldCustomUntil(e.target.value)}
+                      />
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.74rem', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={holdNotifyMember}
+                        onChange={(e) => setHoldNotifyMember(e.target.checked)}
+                      />
+                      <span>Notify member that they are on hold (unchecked = silent hold)</span>
+                    </label>
+                    <button
+                      type="submit"
+                      className="btn btn-sm btn-primary"
+                      disabled={holdSubmitting || holdCandidates.length === 0}
+                    >
+                      {holdSubmitting ? 'Saving...' : canManageHolds ? 'Put on Hold' : 'Request Hold'}
+                    </button>
+                  </div>
+                  {holdError && <div style={{ fontSize: '0.73rem', color: '#f87171' }}>{holdError}</div>}
+                </form>
+
+                {/* Pending Hold Requests */}
+                {pendingChannelHolds.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#fbbf24' }}>
+                      Pending Hold Requests ({pendingChannelHolds.length})
+                    </div>
+                    {pendingChannelHolds.map((h) => (
+                      <div
+                        key={h.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '6px 8px',
+                          borderRadius: 8,
+                          background: 'rgba(245, 158, 11, 0.08)',
+                          border: '1px solid rgba(245, 158, 11, 0.3)',
+                          fontSize: '0.75rem',
+                        }}
+                      >
+                        <div>
+                          <strong>{h.member_name}</strong> · requested by {h.placed_by}
+                          <span style={{ color: 'var(--text-muted)', marginLeft: 6 }}>
+                            ({h.notify_member ? 'Notified' : 'Silent'})
+                          </span>
+                        </div>
+                        {canManageHolds ? (
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                              onClick={async () => {
+                                const updated = await api.approveHold(roomCode, h.id, auth);
+                                onHoldUpdated?.(updated);
+                              }}
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-danger"
+                              style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                              onClick={async () => {
+                                const updated = await api.rejectHold(roomCode, h.id, auth);
+                                onHoldUpdated?.(updated);
+                              }}
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="count-pill" style={{ fontSize: '0.68rem' }}>Pending approval</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Active Holds (Admin / Creator) */}
+                {canManageHolds && activeChannelHolds.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+                      Active Holds ({activeChannelHolds.length})
+                    </div>
+                    {activeChannelHolds.map((h) => (
+                      <div
+                        key={h.id}
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                          padding: '6px 8px',
+                          borderRadius: 8,
+                          background: 'var(--bg-elevated)',
+                          border: '1px solid var(--border)',
+                          fontSize: '0.75rem',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <div>
+                            <strong>{h.member_name}</strong> ·{' '}
+                            <span style={{ color: 'var(--text-muted)' }}>
+                              {h.notify_member ? 'Notified' : 'Silent'} ·{' '}
+                              {h.hold_until
+                                ? `Until ${new Date(h.hold_until).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
+                                : 'Manual'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                            onClick={() => setUnholdChoiceHoldId((curr) => (curr === h.id ? null : h.id))}
+                          >
+                            Unhold
+                          </button>
+                        </div>
+                        {unholdChoiceHoldId === h.id && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, paddingTop: 4, borderTop: '1px solid var(--border)' }}>
+                            <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', width: '100%' }}>
+                              Share missed history from this hold?
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ fontSize: '0.7rem', padding: '3px 7px' }}
+                              onClick={async () => {
+                                const updated = await api.unholdMember(roomCode, h.id, { shareChat: false, shareMedia: false }, auth);
+                                onHoldUpdated?.(updated);
+                                setUnholdChoiceHoldId(null);
+                              }}
+                            >
+                              Don&apos;t Share
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ fontSize: '0.7rem', padding: '3px 7px' }}
+                              onClick={async () => {
+                                const updated = await api.unholdMember(roomCode, h.id, { shareChat: true, shareMedia: false }, auth);
+                                onHoldUpdated?.(updated);
+                                setUnholdChoiceHoldId(null);
+                              }}
+                            >
+                              Share Chat
+                            </button>
+                            {activeChannel === 'group' && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  style={{ fontSize: '0.7rem', padding: '3px 7px' }}
+                                  onClick={async () => {
+                                    const updated = await api.unholdMember(roomCode, h.id, { shareChat: false, shareMedia: true }, auth);
+                                    onHoldUpdated?.(updated);
+                                    setUnholdChoiceHoldId(null);
+                                  }}
+                                >
+                                  Share Media
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-primary"
+                                  style={{ fontSize: '0.7rem', padding: '3px 7px' }}
+                                  onClick={async () => {
+                                    const updated = await api.unholdMember(roomCode, h.id, { shareChat: true, shareMedia: true }, auth);
+                                    onHoldUpdated?.(updated);
+                                    setUnholdChoiceHoldId(null);
+                                  }}
+                                >
+                                  Share Both
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Ended Holds (Allow sharing missed chat/media later) */}
+                {canManageHolds && endedChannelHolds.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)' }}>
+                      Recent Ended Holds
+                    </div>
+                    {endedChannelHolds.map((h) => (
+                      <div
+                        key={h.id}
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 6,
+                          padding: '5px 8px',
+                          borderRadius: 8,
+                          background: 'var(--bg-elevated)',
+                          border: '1px solid var(--border)',
+                          fontSize: '0.73rem',
+                        }}
+                      >
+                        <span>
+                          <strong>{h.member_name}</strong> · ended{' '}
+                          {h.ended_at ? new Date(h.ended_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
+                        </span>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          {!h.share_chat_after ? (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ fontSize: '0.68rem', padding: '2px 6px' }}
+                              onClick={async () => {
+                                const updated = await api.shareHoldHistory(roomCode, h.id, { shareChat: true }, auth);
+                                onHoldUpdated?.(updated);
+                              }}
+                            >
+                              + Share Chat
+                            </button>
+                          ) : (
+                            <span className="count-pill" style={{ fontSize: '0.66rem' }}>Chat Shared</span>
+                          )}
+                          {activeChannel === 'group' &&
+                            (!h.share_media_after ? (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                style={{ fontSize: '0.68rem', padding: '2px 6px' }}
+                                onClick={async () => {
+                                  const updated = await api.shareHoldHistory(roomCode, h.id, { shareMedia: true }, auth);
+                                  onHoldUpdated?.(updated);
+                                }}
+                              >
+                                + Share Media
+                              </button>
+                            ) : (
+                              <span className="count-pill" style={{ fontSize: '0.66rem' }}>Media Shared</span>
+                            ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Pinned Message Banner (supports multiple pinned messages + click to jump) */}
             {activePinned && (
               <div

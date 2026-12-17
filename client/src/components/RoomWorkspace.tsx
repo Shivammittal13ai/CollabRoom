@@ -48,6 +48,7 @@ import type {
   Comment,
   Folder,
   MediaKind,
+  MemberHold,
   MemberRole,
   PresenceMember,
   Room,
@@ -182,6 +183,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
   const [outgoingCall, setOutgoingCall] = useState<ActiveCallRequest | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [chatGroups, setChatGroups] = useState<ChatGroup[]>([]);
+  const [holds, setHolds] = useState<MemberHold[]>([]);
   const [unreadByChannel, setUnreadByChannel] = useState<Record<string, number>>({});
   const [showZipModal, setShowZipModal] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -455,6 +457,10 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       if (mounted) setChatGroups(groups);
     }).catch(() => {});
 
+    api.getHolds(session.code, auth).then((list) => {
+      if (mounted) setHolds(list);
+    }).catch(() => {});
+
     const socket = getSocket();
     const joinRoom = () => {
       socket.emit('room:join', { roomCode: session.code, memberName: session.memberName });
@@ -575,6 +581,33 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
         showToast(`${sharedBy} shared group history with you!`);
       }
     };
+    const onHoldUpdated = (hold: MemberHold) => {
+      setHolds((prev) => (prev.some((h) => h.id === hold.id) ? prev.map((h) => (h.id === hold.id ? hold : h)) : [hold, ...prev]));
+    };
+    const onHoldRequest = (hold: MemberHold) => {
+      if (hold.placed_by.toLowerCase() !== session.memberName.toLowerCase()) {
+        showToast(`${hold.placed_by} requested to put ${hold.member_name} on hold`);
+        if (soundEnabledRef.current) playNotificationChime();
+      }
+    };
+    const onHoldHistoryUnlocked = ({ shareChat, shareMedia, by }: { channel: string; shareChat: boolean; shareMedia: boolean; by?: string }) => {
+      if (shareChat) {
+        api.getMessages(session.code, auth).then((msgs) => {
+          if (mounted) setMessages(msgs);
+        }).catch(() => {});
+      }
+      if (shareMedia) {
+        api.getRoomState(session.code, auth).then((data) => {
+          if (!mounted) return;
+          setItems(data.items);
+          setActivities(data.activities || []);
+        }).catch(() => {});
+      }
+      if (by && by.toLowerCase() !== session.memberName.toLowerCase()) {
+        const what = shareChat && shareMedia ? 'chat & media' : shareChat ? 'chat' : 'media';
+        showToast(`${by} shared missed ${what} history with you!`);
+      }
+    };
     const onMemberEvent = ({ type, memberName }: { type: 'joined' | 'left'; memberName: string }) => {
       if (memberName.toLowerCase() === session.memberName.toLowerCase()) return;
       showToast(type === 'joined' ? `${memberName} joined the room` : `${memberName} left the room`);
@@ -634,6 +667,9 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
         api.getChatGroups(session.code, auth).then((groups) => {
           if (mounted) setChatGroups(groups);
         }).catch(() => {});
+        api.getHolds(session.code, auth).then((list) => {
+          if (mounted) setHolds(list);
+        }).catch(() => {});
       } else if (myRoleRef.current !== 'admin') {
         showToast('Admin put this room into Sleep Mode.');
         setShowChat(false);
@@ -664,6 +700,9 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
     socket.on('chat_group:updated', onChatGroupUpdated);
     socket.on('chat_group:deleted', onChatGroupDeleted);
     socket.on('chat:history_shared', onHistoryShared);
+    socket.on('hold:updated', onHoldUpdated);
+    socket.on('hold:request', onHoldRequest);
+    socket.on('hold:history_unlocked', onHoldHistoryUnlocked);
     socket.on('chat:receipts_updated', onChatReceipts);
     socket.on('chat:message_updated', onChatUpdated);
     socket.on('chat:message_deleted', onChatDeleted);
@@ -691,6 +730,9 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       socket.off('chat_group:updated', onChatGroupUpdated);
       socket.off('chat_group:deleted', onChatGroupDeleted);
       socket.off('chat:history_shared', onHistoryShared);
+      socket.off('hold:updated', onHoldUpdated);
+      socket.off('hold:request', onHoldRequest);
+      socket.off('hold:history_unlocked', onHoldHistoryUnlocked);
       socket.off('chat:receipts_updated', onChatReceipts);
       socket.off('chat:message_updated', onChatUpdated);
       socket.off('chat:message_deleted', onChatDeleted);
@@ -2546,6 +2588,12 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
         onToggleMuteChannel={toggleMuteChannel}
         favouriteChannels={favouriteChannels}
         onToggleFavouriteChannel={toggleFavouriteChannel}
+        holds={holds}
+        onHoldUpdated={(hold) =>
+          setHolds((prev) =>
+            prev.some((h) => h.id === hold.id) ? prev.map((h) => (h.id === hold.id ? hold : h)) : [hold, ...prev]
+          )
+        }
         activeChannel={chatChannel}
         onSelectChannel={openChatChannel}
         onStartCall={(req) => {

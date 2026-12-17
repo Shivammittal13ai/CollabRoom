@@ -168,6 +168,24 @@ export interface ChatGroup {
   created_at: number;
 }
 
+export interface MemberHold {
+  id: string;
+  room_code: string;
+  channel: string;
+  member_name: string;
+  placed_by: string;
+  notify_member: number | boolean;
+  hold_start: number;
+  hold_until: number | null;
+  duration_ms: number | null;
+  status: 'active' | 'pending' | 'ended' | 'rejected';
+  share_chat_after: number | boolean;
+  share_media_after: number | boolean;
+  ended_at: number | null;
+  ended_by: string | null;
+  created_at: number;
+}
+
 export interface PresenceMember {
   id: string;
   name: string;

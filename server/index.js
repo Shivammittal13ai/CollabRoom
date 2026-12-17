@@ -111,8 +111,119 @@ async function logActivity(roomCode, actor, action, targetTitle = '', details = 
     entry.details,
     entry.created_at
   );
-  io.to(roomCode).emit('activity:added', entry);
+  const excluded = await getActiveHeldUserRooms(roomCode, 'group', actor);
+  if (excluded.length > 0) {
+    io.to(roomCode).except(excluded).emit('activity:added', entry);
+  } else {
+    io.to(roomCode).emit('activity:added', entry);
+  }
   return entry;
+}
+
+async function expireStaleHolds(roomCode) {
+  const now = Date.now();
+  await db.run(
+    `UPDATE member_holds
+     SET status = 'ended', ended_at = COALESCE(hold_until, ?), ended_by = 'system'
+     WHERE room_code = ? AND status = 'active' AND hold_until IS NOT NULL AND hold_until <= ?`,
+    now,
+    roomCode,
+    now
+  );
+}
+
+async function getMemberHoldsForUser(roomCode, memberName) {
+  await expireStaleHolds(roomCode);
+  return db.all(
+    `SELECT * FROM member_holds
+     WHERE room_code = ? AND lower(member_name) = lower(?) AND status IN ('active', 'ended')`,
+    roomCode,
+    memberName
+  );
+}
+
+async function getActiveHeldUserRooms(roomCode, channel, excludeName = null) {
+  await expireStaleHolds(roomCode);
+  const rows = await db.all(
+    `SELECT member_name FROM member_holds WHERE room_code = ? AND channel = ? AND status = 'active'`,
+    roomCode,
+    channel
+  );
+  const ex = excludeName ? String(excludeName).trim().toLowerCase() : null;
+  const excluded = [];
+  for (const r of rows) {
+    const lower = String(r.member_name || '').trim().toLowerCase();
+    if (!lower || (ex && lower === ex)) continue;
+    excluded.push(`user:${roomCode}:${lower}`);
+  }
+  return excluded;
+}
+
+function isHiddenByHolds(holds, channel, ts, kind, actorOrSender, viewerName) {
+  const viewerLower = String(viewerName || '').trim().toLowerCase();
+  const actorLower = String(actorOrSender || '').trim().toLowerCase();
+  if (actorLower && actorLower === viewerLower) return false;
+  const timestamp = Number(ts) || 0;
+  for (const h of holds) {
+    if (h.channel !== channel) continue;
+    if (kind === 'chat' && Number(h.share_chat_after)) continue;
+    if (kind === 'media' && Number(h.share_media_after)) continue;
+    const start = Number(h.hold_start) || 0;
+    const endBound =
+      h.status === 'active'
+        ? h.hold_until
+          ? Number(h.hold_until)
+          : null
+        : h.ended_at
+          ? Number(h.ended_at)
+          : h.hold_until
+            ? Number(h.hold_until)
+            : null;
+    if (timestamp >= start && (endBound === null || timestamp <= endBound)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function emitRoomItemsAdded(roomCode, items, uploaderName) {
+  const excluded = await getActiveHeldUserRooms(roomCode, 'group', uploaderName);
+  if (excluded.length > 0) {
+    io.to(roomCode).except(excluded).emit('items:added', items);
+  } else {
+    io.to(roomCode).emit('items:added', items);
+  }
+}
+
+async function canManageChannelHolds(roomCode, channel, memberName, memberRole) {
+  if (memberRole === 'admin') return true;
+  if (channel && channel.startsWith('group:')) {
+    const groupId = channel.slice(6);
+    const group = await db.get('SELECT created_by FROM chat_groups WHERE id = ? AND room_code = ?', groupId, roomCode);
+    if (group && String(group.created_by || '').toLowerCase() === String(memberName || '').toLowerCase()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function getChannelManagerUserRooms(roomCode, channel) {
+  const set = new Set();
+  const admins = await db.all(
+    `SELECT member_name FROM room_members WHERE room_code = ? AND role = 'admin'`,
+    roomCode
+  );
+  for (const a of admins) {
+    if (a.member_name) set.add(`user:${roomCode}:${String(a.member_name).trim().toLowerCase()}`);
+  }
+  const room = await db.get('SELECT created_by FROM rooms WHERE code = ?', roomCode);
+  if (room?.created_by) set.add(`user:${roomCode}:${String(room.created_by).trim().toLowerCase()}`);
+  if (channel && channel.startsWith('group:')) {
+    const groupId = channel.slice(6);
+    const group = await db.get('SELECT created_by FROM chat_groups WHERE id = ? AND room_code = ?', groupId, roomCode);
+    if (group?.created_by) set.add(`user:${roomCode}:${String(group.created_by).trim().toLowerCase()}`);
+  }
+  return [...set];
 }
 
 function hashPasscode(passcode) {
@@ -453,14 +564,23 @@ app.get('/api/rooms/:code', verifyRoomAccess, async (req, res) => {
   const rawItems = await db.all('SELECT * FROM items WHERE room_code = ? ORDER BY updated_at DESC', code);
   const allItems = rawItems.map(parseItemRow);
 
+  const userHolds = req.memberRole !== 'admin' ? await getMemberHoldsForUser(code, req.memberName) : [];
+
   const visibleItems = allItems.filter((it) => {
+    if (req.memberRole !== 'admin' && isHiddenByHolds(userHolds, 'group', it.created_at, 'media', it.uploaded_by, req.memberName)) {
+      return false;
+    }
     if (it.status === 'approved') return true;
     if (req.memberRole === 'admin') return true;
     return it.uploaded_by.toLowerCase() === req.memberName.toLowerCase();
   });
 
   const members = await db.all('SELECT * FROM room_members WHERE room_code = ? ORDER BY joined_at ASC', code);
-  const activities = await db.all('SELECT * FROM activities WHERE room_code = ? ORDER BY created_at DESC LIMIT 60', code);
+  const rawActivities = await db.all('SELECT * FROM activities WHERE room_code = ? ORDER BY created_at DESC LIMIT 60', code);
+  const activities =
+    req.memberRole !== 'admin'
+      ? rawActivities.filter((a) => !isHiddenByHolds(userHolds, 'group', a.created_at, 'media', a.actor, req.memberName))
+      : rawActivities;
 
     const roomEditRequests =
       req.memberRole === 'admin'
@@ -851,7 +971,7 @@ app.post('/api/rooms/:code/items', verifyRoomAccess, requireRole('editor'), uplo
     );
   }
 
-  io.to(req.room.code).emit('items:added', createdItems);
+  await emitRoomItemsAdded(req.room.code, createdItems, uploadedBy);
   res.status(201).json(createdItems);
 });
 
@@ -1021,7 +1141,7 @@ app.post('/api/rooms/:code/items/:itemId/copy', verifyRoomAccess, requireRole('e
   );
 
   const created = parseItemRow(await db.get('SELECT * FROM items WHERE id = ?', id));
-  io.to(req.room.code).emit('items:added', [created]);
+  await emitRoomItemsAdded(req.room.code, [created], uploadedBy);
   await logActivity(req.room.code, uploadedBy, 'saved_copy', newTitle);
   res.status(201).json(created);
 });
@@ -1100,7 +1220,7 @@ app.post('/api/rooms/:code/items/:itemId/trim', verifyRoomAccess, requireRole('e
         now
       );
       const created = parseItemRow(await db.get('SELECT * FROM items WHERE id = ?', id));
-      io.to(req.room.code).emit('items:added', [created]);
+      await emitRoomItemsAdded(req.room.code, [created], actor);
       await logActivity(req.room.code, actor, 'trimmed_video', created.title);
       return res.status(201).json(created);
     }
@@ -1406,17 +1526,27 @@ async function emitToMessageTargets(roomCode, msg, eventName, payload) {
     const group = await db.get('SELECT * FROM chat_groups WHERE id = ? AND room_code = ?', groupId, roomCode);
     if (!group) return;
     const targets = await getChatGroupTargetNames(roomCode, group);
+    const heldRooms = new Set(await getActiveHeldUserRooms(roomCode, msg.recipient, msg.sender));
     let emitter = io;
+    let count = 0;
     for (const t of targets) {
-      emitter = emitter.to(`user:${roomCode}:${t}`);
+      const roomKey = `user:${roomCode}:${t}`;
+      if (heldRooms.has(roomKey)) continue;
+      emitter = emitter.to(roomKey);
+      count++;
     }
-    if (targets.length > 0) emitter.emit(eventName, payload);
+    if (count > 0) emitter.emit(eventName, payload);
   } else if (msg.recipient) {
     io.to(`user:${roomCode}:${msg.sender.toLowerCase()}`)
       .to(`user:${roomCode}:${msg.recipient.toLowerCase()}`)
       .emit(eventName, payload);
   } else {
-    io.to(roomCode).emit(eventName, payload);
+    const excluded = await getActiveHeldUserRooms(roomCode, 'group', msg.sender);
+    if (excluded.length > 0) {
+      io.to(roomCode).except(excluded).emit(eventName, payload);
+    } else {
+      io.to(roomCode).emit(eventName, payload);
+    }
   }
 }
 
@@ -1691,6 +1821,297 @@ app.post('/api/rooms/:code/chat-history/share', verifyRoomAccess, async (req, re
   res.json({ ok: true, channel, historyFrom, targetMembers });
 });
 
+// Member Hold Endpoints (Common & Private Groups)
+app.get('/api/rooms/:code/holds', verifyRoomAccess, async (req, res) => {
+  await expireStaleHolds(req.room.code);
+  const rows = await db.all(
+    'SELECT * FROM member_holds WHERE room_code = ? ORDER BY created_at DESC',
+    req.room.code
+  );
+  const meLower = req.memberName.toLowerCase();
+  const visible = [];
+  for (const h of rows) {
+    const isManager = await canManageChannelHolds(req.room.code, h.channel, req.memberName, req.memberRole);
+    if (isManager) {
+      visible.push(h);
+    } else if (String(h.placed_by || '').toLowerCase() === meLower && h.status === 'pending') {
+      visible.push(h);
+    } else if (
+      String(h.member_name || '').toLowerCase() === meLower &&
+      h.status === 'active' &&
+      Number(h.notify_member) === 1
+    ) {
+      visible.push(h);
+    }
+  }
+  res.json(visible);
+});
+
+app.post('/api/rooms/:code/holds', verifyRoomAccess, async (req, res) => {
+  const channel = String(req.body?.channel || 'group').trim();
+  const targetMember = String(req.body?.memberName || '').trim();
+  const notifyMember = req.body?.notifyMember ? 1 : 0;
+  const durationMsRaw = req.body?.durationMs;
+  const holdUntilRaw = req.body?.holdUntil;
+
+  if (!targetMember) return res.status(400).json({ error: 'Select a member to put on hold.' });
+  if (targetMember.toLowerCase() === req.memberName.toLowerCase()) {
+    return res.status(400).json({ error: 'You cannot put yourself on hold.' });
+  }
+  if (targetMember.toLowerCase() === String(req.room.created_by || '').toLowerCase()) {
+    return res.status(400).json({ error: 'Room Admin cannot be put on hold.' });
+  }
+
+  if (channel.startsWith('group:')) {
+    const groupId = channel.slice(6);
+    const group = await db.get('SELECT * FROM chat_groups WHERE id = ? AND room_code = ?', groupId, req.room.code);
+    if (!group || !canAccessChatGroup(group, req.memberName, req.memberRole)) {
+      return res.status(403).json({ error: 'You do not have access to this private group.' });
+    }
+    if (
+      req.memberRole !== 'admin' &&
+      targetMember.toLowerCase() === String(group.created_by || '').toLowerCase()
+    ) {
+      return res.status(400).json({ error: 'The group creator cannot be put on hold.' });
+    }
+  } else if (channel !== 'group') {
+    return res.status(400).json({ error: 'Member Hold is only supported in Group Chat and Private Groups.' });
+  }
+
+  const existingActive = await db.get(
+    `SELECT id FROM member_holds WHERE room_code = ? AND channel = ? AND lower(member_name) = lower(?) AND status = 'active'`,
+    req.room.code,
+    channel,
+    targetMember
+  );
+  if (existingActive) {
+    return res.status(400).json({ error: `${targetMember} is already on hold in this group.` });
+  }
+
+  const now = Date.now();
+  const durationMs =
+    durationMsRaw !== null && durationMsRaw !== undefined && Number.isFinite(Number(durationMsRaw)) && Number(durationMsRaw) > 0
+      ? Number(durationMsRaw)
+      : null;
+  let holdUntil =
+    holdUntilRaw !== null && holdUntilRaw !== undefined && Number.isFinite(Number(holdUntilRaw)) && Number(holdUntilRaw) > now
+      ? Number(holdUntilRaw)
+      : durationMs
+        ? now + durationMs
+        : null;
+
+  const isManager = await canManageChannelHolds(req.room.code, channel, req.memberName, req.memberRole);
+  const hold = {
+    id: crypto.randomUUID(),
+    room_code: req.room.code,
+    channel,
+    member_name: targetMember,
+    placed_by: req.memberName,
+    notify_member: notifyMember,
+    hold_start: now,
+    hold_until: holdUntil,
+    duration_ms: durationMs || (holdUntil ? holdUntil - now : null),
+    status: isManager ? 'active' : 'pending',
+    share_chat_after: 0,
+    share_media_after: 0,
+    ended_at: null,
+    ended_by: null,
+    created_at: now,
+  };
+
+  await db.run(
+    `INSERT INTO member_holds (
+      id, room_code, channel, member_name, placed_by, notify_member,
+      hold_start, hold_until, duration_ms, status, share_chat_after, share_media_after,
+      ended_at, ended_by, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    hold.id,
+    hold.room_code,
+    hold.channel,
+    hold.member_name,
+    hold.placed_by,
+    hold.notify_member,
+    hold.hold_start,
+    hold.hold_until,
+    hold.duration_ms,
+    hold.status,
+    hold.share_chat_after,
+    hold.share_media_after,
+    hold.ended_at,
+    hold.ended_by,
+    hold.created_at
+  );
+
+  const managerRooms = await getChannelManagerUserRooms(req.room.code, channel);
+  if (isManager) {
+    let emitter = io;
+    for (const r of managerRooms) emitter = emitter.to(r);
+    if (notifyMember) {
+      emitter = emitter.to(`user:${req.room.code}:${targetMember.toLowerCase()}`);
+    }
+    emitter.emit('hold:updated', hold);
+  } else {
+    let emitter = io.to(`user:${req.room.code}:${req.memberName.toLowerCase()}`);
+    for (const r of managerRooms) emitter = emitter.to(r);
+    emitter.emit('hold:updated', hold);
+    for (const r of managerRooms) {
+      io.to(r).emit('hold:request', hold);
+    }
+  }
+
+  res.status(201).json(hold);
+});
+
+app.post('/api/rooms/:code/holds/:holdId/approve', verifyRoomAccess, async (req, res) => {
+  const hold = await db.get(
+    'SELECT * FROM member_holds WHERE id = ? AND room_code = ?',
+    req.params.holdId,
+    req.room.code
+  );
+  if (!hold) return res.status(404).json({ error: 'Hold request not found.' });
+  const isManager = await canManageChannelHolds(req.room.code, hold.channel, req.memberName, req.memberRole);
+  if (!isManager) {
+    return res.status(403).json({ error: 'Only Room Admin or Group Creator can approve hold requests.' });
+  }
+  if (hold.status !== 'pending') {
+    return res.status(400).json({ error: 'Hold request is no longer pending.' });
+  }
+
+  const now = Date.now();
+  const nextUntil = hold.duration_ms ? now + Number(hold.duration_ms) : hold.hold_until;
+  await db.run(
+    `UPDATE member_holds SET status = 'active', hold_start = ?, hold_until = ? WHERE id = ?`,
+    now,
+    nextUntil,
+    hold.id
+  );
+  const updated = await db.get('SELECT * FROM member_holds WHERE id = ?', hold.id);
+
+  const managerRooms = await getChannelManagerUserRooms(req.room.code, hold.channel);
+  let emitter = io.to(`user:${req.room.code}:${String(hold.placed_by).toLowerCase()}`);
+  for (const r of managerRooms) emitter = emitter.to(r);
+  if (Number(hold.notify_member) === 1) {
+    emitter = emitter.to(`user:${req.room.code}:${String(hold.member_name).toLowerCase()}`);
+  }
+  emitter.emit('hold:updated', updated);
+
+  res.json(updated);
+});
+
+app.post('/api/rooms/:code/holds/:holdId/reject', verifyRoomAccess, async (req, res) => {
+  const hold = await db.get(
+    'SELECT * FROM member_holds WHERE id = ? AND room_code = ?',
+    req.params.holdId,
+    req.room.code
+  );
+  if (!hold) return res.status(404).json({ error: 'Hold request not found.' });
+  const isManager = await canManageChannelHolds(req.room.code, hold.channel, req.memberName, req.memberRole);
+  if (!isManager) {
+    return res.status(403).json({ error: 'Only Room Admin or Group Creator can reject hold requests.' });
+  }
+  const now = Date.now();
+  await db.run(
+    `UPDATE member_holds SET status = 'rejected', ended_at = ?, ended_by = ? WHERE id = ?`,
+    now,
+    req.memberName,
+    hold.id
+  );
+  const updated = await db.get('SELECT * FROM member_holds WHERE id = ?', hold.id);
+
+  const managerRooms = await getChannelManagerUserRooms(req.room.code, hold.channel);
+  let emitter = io.to(`user:${req.room.code}:${String(hold.placed_by).toLowerCase()}`);
+  for (const r of managerRooms) emitter = emitter.to(r);
+  emitter.emit('hold:updated', updated);
+
+  res.json(updated);
+});
+
+app.post('/api/rooms/:code/holds/:holdId/unhold', verifyRoomAccess, async (req, res) => {
+  const hold = await db.get(
+    'SELECT * FROM member_holds WHERE id = ? AND room_code = ?',
+    req.params.holdId,
+    req.room.code
+  );
+  if (!hold) return res.status(404).json({ error: 'Hold record not found.' });
+  const isManager = await canManageChannelHolds(req.room.code, hold.channel, req.memberName, req.memberRole);
+  if (!isManager) {
+    return res.status(403).json({ error: 'Only Room Admin or Group Creator can unhold members.' });
+  }
+
+  const shareChat = req.body?.shareChat ? 1 : 0;
+  const shareMedia = req.body?.shareMedia ? 1 : 0;
+  const now = Date.now();
+
+  await db.run(
+    `UPDATE member_holds
+     SET status = 'ended', ended_at = ?, ended_by = ?, share_chat_after = ?, share_media_after = ?
+     WHERE id = ?`,
+    now,
+    req.memberName,
+    shareChat,
+    shareMedia,
+    hold.id
+  );
+  const updated = await db.get('SELECT * FROM member_holds WHERE id = ?', hold.id);
+
+  const managerRooms = await getChannelManagerUserRooms(req.room.code, hold.channel);
+  let emitter = io;
+  for (const r of managerRooms) emitter = emitter.to(r);
+  if (Number(hold.notify_member) === 1) {
+    emitter = emitter.to(`user:${req.room.code}:${String(hold.member_name).toLowerCase()}`);
+  }
+  emitter.emit('hold:updated', updated);
+
+  if (shareChat || shareMedia) {
+    io.to(`user:${req.room.code}:${String(hold.member_name).toLowerCase()}`).emit('hold:history_unlocked', {
+      channel: hold.channel,
+      shareChat: Boolean(shareChat),
+      shareMedia: Boolean(shareMedia),
+      by: req.memberName,
+    });
+  }
+
+  res.json(updated);
+});
+
+app.post('/api/rooms/:code/holds/:holdId/share', verifyRoomAccess, async (req, res) => {
+  const hold = await db.get(
+    'SELECT * FROM member_holds WHERE id = ? AND room_code = ?',
+    req.params.holdId,
+    req.room.code
+  );
+  if (!hold) return res.status(404).json({ error: 'Hold record not found.' });
+  const isManager = await canManageChannelHolds(req.room.code, hold.channel, req.memberName, req.memberRole);
+  if (!isManager) {
+    return res.status(403).json({ error: 'Only Room Admin or Group Creator can share hold history.' });
+  }
+
+  const shareChat = req.body?.shareChat ? 1 : Number(hold.share_chat_after) || 0;
+  const shareMedia = req.body?.shareMedia ? 1 : Number(hold.share_media_after) || 0;
+
+  await db.run(
+    `UPDATE member_holds SET share_chat_after = ?, share_media_after = ? WHERE id = ?`,
+    shareChat,
+    shareMedia,
+    hold.id
+  );
+  const updated = await db.get('SELECT * FROM member_holds WHERE id = ?', hold.id);
+
+  const managerRooms = await getChannelManagerUserRooms(req.room.code, hold.channel);
+  let emitter = io;
+  for (const r of managerRooms) emitter = emitter.to(r);
+  emitter.emit('hold:updated', updated);
+
+  io.to(`user:${req.room.code}:${String(hold.member_name).toLowerCase()}`).emit('hold:history_unlocked', {
+    channel: hold.channel,
+    shareChat: Boolean(req.body?.shareChat),
+    shareMedia: Boolean(req.body?.shareMedia),
+    by: req.memberName,
+  });
+
+  res.json(updated);
+});
+
 app.get('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
   const me = req.memberName.toLowerCase();
   const groups = await db.all('SELECT * FROM chat_groups WHERE room_code = ?', req.room.code);
@@ -1701,6 +2122,7 @@ app.get('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
   );
 
   const historyMap = new Map();
+  let userHolds = [];
   if (req.memberRole !== 'admin') {
     const accessRows = await db.all(
       'SELECT channel, history_from FROM chat_history_access WHERE room_code = ? AND lower(member_name) = ?',
@@ -1710,6 +2132,7 @@ app.get('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
     for (const row of accessRows) {
       historyMap.set(row.channel, Number(row.history_from) || 0);
     }
+    userHolds = await getMemberHoldsForUser(req.room.code, req.memberName);
   }
 
   const rows = await db.all(
@@ -1728,12 +2151,14 @@ app.get('/api/rooms/:code/messages', verifyRoomAccess, async (req, res) => {
       if (req.memberRole !== 'admin') {
         const minTs = historyMap.get(r.recipient) ?? 0;
         if (Number(r.created_at) < minTs) return false;
+        if (isHiddenByHolds(userHolds, r.recipient, r.created_at, 'chat', r.sender, req.memberName)) return false;
       }
       return true;
     }
     if (!r.recipient && req.memberRole !== 'admin') {
       const minTs = historyMap.get('group') ?? 0;
       if (Number(r.created_at) < minTs) return false;
+      if (isHiddenByHolds(userHolds, 'group', r.created_at, 'chat', r.sender, req.memberName)) return false;
     }
     return true;
   });

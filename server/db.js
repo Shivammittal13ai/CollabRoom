@@ -176,6 +176,25 @@ const SCHEMA_SQL = `
     UNIQUE(room_code, channel, member_name)
   );
   CREATE INDEX IF NOT EXISTS idx_chat_history_access_room ON chat_history_access(room_code);
+
+  CREATE TABLE IF NOT EXISTS member_holds (
+    id TEXT PRIMARY KEY,
+    room_code TEXT NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
+    channel TEXT NOT NULL,
+    member_name TEXT NOT NULL,
+    placed_by TEXT NOT NULL,
+    notify_member INTEGER NOT NULL DEFAULT 0,
+    hold_start BIGINT NOT NULL,
+    hold_until BIGINT,
+    duration_ms BIGINT,
+    status TEXT NOT NULL DEFAULT 'active',
+    share_chat_after INTEGER NOT NULL DEFAULT 0,
+    share_media_after INTEGER NOT NULL DEFAULT 0,
+    ended_at BIGINT,
+    ended_by TEXT,
+    created_at BIGINT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_member_holds_room ON member_holds(room_code);
 `;
 
 export async function initDb() {

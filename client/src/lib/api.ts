@@ -7,6 +7,7 @@ import type {
   Folder,
   InviteLink,
   ItemVersion,
+  MemberHold,
   MemberRole,
   Room,
   RoomEditRequest,
@@ -599,6 +600,82 @@ export const api = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ channel, targetMembers, historyFrom, rangeLabel }),
+      },
+      auth
+    );
+  },
+
+  getHolds(code: string, auth: AuthContext) {
+    return request<MemberHold[]>(`/api/rooms/${encodeURIComponent(code)}/holds`, {}, auth);
+  },
+
+  createHold(
+    code: string,
+    payload: {
+      channel: string;
+      memberName: string;
+      durationMs?: number | null;
+      holdUntil?: number | null;
+      notifyMember?: boolean;
+    },
+    auth: AuthContext
+  ) {
+    return request<MemberHold>(
+      `/api/rooms/${encodeURIComponent(code)}/holds`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      auth
+    );
+  },
+
+  approveHold(code: string, holdId: string, auth: AuthContext) {
+    return request<MemberHold>(
+      `/api/rooms/${encodeURIComponent(code)}/holds/${encodeURIComponent(holdId)}/approve`,
+      { method: 'POST' },
+      auth
+    );
+  },
+
+  rejectHold(code: string, holdId: string, auth: AuthContext) {
+    return request<MemberHold>(
+      `/api/rooms/${encodeURIComponent(code)}/holds/${encodeURIComponent(holdId)}/reject`,
+      { method: 'POST' },
+      auth
+    );
+  },
+
+  unholdMember(
+    code: string,
+    holdId: string,
+    options: { shareChat?: boolean; shareMedia?: boolean },
+    auth: AuthContext
+  ) {
+    return request<MemberHold>(
+      `/api/rooms/${encodeURIComponent(code)}/holds/${encodeURIComponent(holdId)}/unhold`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(options),
+      },
+      auth
+    );
+  },
+
+  shareHoldHistory(
+    code: string,
+    holdId: string,
+    options: { shareChat?: boolean; shareMedia?: boolean },
+    auth: AuthContext
+  ) {
+    return request<MemberHold>(
+      `/api/rooms/${encodeURIComponent(code)}/holds/${encodeURIComponent(holdId)}/share`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(options),
       },
       auth
     );
