@@ -166,6 +166,7 @@ export function MiniChatWidget({
 
   return (
     <div
+      className="mini-chat-widget"
       style={{
         position: 'fixed',
         right: 16,

@@ -1006,6 +1006,36 @@ dialog::backdrop {
 }
 
 @media (max-width: 768px) {
+  dialog:modal {
+    max-width: 96vw;
+    max-height: 94dvh;
+    border-radius: 14px;
+  }
+  .modal-header {
+    padding: 12px 14px;
+  }
+  .modal-body {
+    padding: 12px 14px;
+    gap: 14px;
+  }
+  .canvas-wrap {
+    min-height: 220px;
+    max-height: 46dvh;
+  }
+  .lobby-shell {
+    padding: 20px 12px 40px;
+  }
+  .lobby-card {
+    padding: 18px 16px;
+    border-radius: 16px;
+  }
+  .lobby-hero h1 {
+    font-size: 1.55rem;
+  }
+  .recent-item {
+    padding: 10px 12px;
+    gap: 10px;
+  }
   .sidebar-mobile-backdrop {
     display: block;
     position: fixed;
@@ -1117,6 +1147,13 @@ dialog::backdrop {
 }
 
 @media (max-width: 520px) {
+  .mini-chat-widget {
+    left: 8px !important;
+    right: 8px !important;
+    bottom: 8px !important;
+    width: auto !important;
+    max-height: 76dvh !important;
+  }
   .topbar h2 {
     font-size: 1rem !important;
   }
