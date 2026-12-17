@@ -1858,7 +1858,7 @@ export function ChatModal({
             <div className="chat-window-controls">
               <button
                 type="button"
-                className={`btn btn-sm ${winMode === 'snap-left' ? 'btn-primary' : ''}`}
+                className={`btn btn-sm chat-win-desktop-only ${winMode === 'snap-left' ? 'btn-primary' : ''}`}
                 style={{ padding: '5px 6px', border: 'none' }}
                 onClick={() => setWinMode((m) => (m === 'snap-left' ? 'floating' : 'snap-left'))}
                 title="Snap Left (50% width — work on Media on the right)"
@@ -1868,7 +1868,7 @@ export function ChatModal({
               </button>
               <button
                 type="button"
-                className={`btn btn-sm ${winMode === 'snap-right' ? 'btn-primary' : ''}`}
+                className={`btn btn-sm chat-win-desktop-only ${winMode === 'snap-right' ? 'btn-primary' : ''}`}
                 style={{ padding: '5px 6px', border: 'none' }}
                 onClick={() => setWinMode((m) => (m === 'snap-right' ? 'floating' : 'snap-right'))}
                 title="Snap Right (50% width — work on Media on the left)"
@@ -1888,7 +1888,7 @@ export function ChatModal({
               </button>
               <button
                 type="button"
-                className={`btn btn-sm ${winMode === 'maximized' ? 'btn-primary' : ''}`}
+                className={`btn btn-sm chat-win-desktop-only ${winMode === 'maximized' ? 'btn-primary' : ''}`}
                 style={{ padding: '5px 6px', border: 'none' }}
                 onClick={() => setWinMode((m) => (m === 'maximized' ? 'floating' : 'maximized'))}
                 title={winMode === 'maximized' ? 'Restore window' : 'Maximize (Full screen)'}

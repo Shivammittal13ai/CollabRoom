@@ -189,6 +189,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [roomSidebarOpen, setRoomSidebarOpen] = useState<boolean>(() => {
+    if (typeof window !== 'undefined' && window.innerWidth <= 768) return false;
     try {
       return localStorage.getItem('collabroom_room_sidebar_open') !== 'false';
     } catch {
@@ -1123,6 +1124,13 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
 
   return (
     <div className={`workspace ${roomSidebarOpen ? '' : 'workspace-sidebar-hidden'}`}>
+      {roomSidebarOpen && (
+        <div
+          className="sidebar-mobile-backdrop"
+          onClick={() => setRoomSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
       {roomSidebarOpen && <aside className="sidebar">
         <div className="brand-row">
           <div className="brand-title">

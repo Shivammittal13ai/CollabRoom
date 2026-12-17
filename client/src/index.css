@@ -956,6 +956,10 @@ dialog::backdrop {
   border: 1px solid var(--border);
 }
 
+.sidebar-mobile-backdrop {
+  display: none;
+}
+
 .chat-floating-window {
   max-height: none;
 }
@@ -1002,9 +1006,71 @@ dialog::backdrop {
 }
 
 @media (max-width: 768px) {
+  .sidebar-mobile-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.58);
+    backdrop-filter: blur(3px);
+    z-index: 890;
+  }
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+  .sidebar {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: min(280px, 84vw);
+    z-index: 900;
+    box-shadow: 12px 0 40px rgba(0, 0, 0, 0.55);
+    border-right: 1px solid var(--border-strong);
+    border-bottom: none;
+  }
+  .topbar {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .content-body {
+    padding: 14px 12px 36px;
+    gap: 14px;
+  }
+  .toolbar {
+    gap: 8px;
+  }
+  .search-box {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 100%;
+  }
+  .dropzone {
+    padding: 14px 12px;
+  }
+  .media-grid {
+    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+    gap: 10px;
+  }
+  .chat-floating-window {
+    left: 6px !important;
+    right: 6px !important;
+    top: 6px !important;
+    bottom: 6px !important;
+    width: auto !important;
+    height: auto !important;
+    max-height: none !important;
+    border-radius: 14px !important;
+  }
+  .chat-win-desktop-only {
+    display: none !important;
+  }
+  .chat-sidebar-divider,
+  .chat-sidebar-search {
+    display: none;
+  }
   .chat-modal-shell {
-    height: 92dvh;
-    max-height: 92dvh;
+    height: 96dvh;
+    max-height: 96dvh;
   }
   .chat-modal-header {
     padding: 10px 12px;
@@ -1051,6 +1117,13 @@ dialog::backdrop {
 }
 
 @media (max-width: 520px) {
+  .topbar h2 {
+    font-size: 1rem !important;
+  }
+  .room-code-pill {
+    font-size: 0.72rem;
+    padding: 4px 8px;
+  }
   .chat-call-label {
     display: none;
   }
