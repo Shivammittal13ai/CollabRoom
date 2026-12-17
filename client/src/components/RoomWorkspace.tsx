@@ -1767,7 +1767,7 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
               />
             </div>
 
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div className="filter-strip">
               {(
                 [
                   { id: 'all', label: 'All', icon: Layers },

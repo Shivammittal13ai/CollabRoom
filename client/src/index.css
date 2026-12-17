@@ -555,6 +555,12 @@ dialog::backdrop {
   gap: 12px;
 }
 
+.filter-strip {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .search-box {
   position: relative;
   flex: 1;
@@ -1068,6 +1074,24 @@ dialog::backdrop {
   }
   .toolbar {
     gap: 8px;
+  }
+  .filter-strip {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    padding-bottom: 4px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .filter-strip .btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .filter-strip::-webkit-scrollbar {
+    height: 4px;
+  }
+  .filter-strip::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.25);
+    border-radius: 999px;
   }
   .search-box {
     min-width: 0;
