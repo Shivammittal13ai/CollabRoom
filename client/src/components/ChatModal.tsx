@@ -1840,7 +1840,7 @@ export function ChatModal({
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
                   <Lock size={11} style={{ flexShrink: 0 }} />
                   <span>Private Groups</span>
-                  {chatGroups.length > 0 && <span style={{ opacity: 0.65 }}>· {chatGroups.length}</span>}
+                  {chatGroups.length > 0 && <span style={{ opacity: 0.7 }}>({chatGroups.length})</span>}
                 </span>
                 <button
                   type="button"
