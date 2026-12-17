@@ -17,6 +17,7 @@ import {
   FolderOpen,
   Forward,
   Hash,
+  Heart,
   History,
   Image as ImageIcon,
   Info,
@@ -62,6 +63,8 @@ interface ChatModalProps {
   unreadByChannel: Record<string, number>;
   mutedChannels: Record<string, boolean>;
   onToggleMuteChannel: (channel: string) => void;
+  favouriteChannels: Record<string, boolean>;
+  onToggleFavouriteChannel: (channel: string) => void;
   activeChannel: string; // 'group', 'group:<id>', or member_name
   onSelectChannel: (channel: string) => void;
   chatGroups: ChatGroup[];
@@ -196,6 +199,8 @@ export function ChatModal({
   unreadByChannel,
   mutedChannels,
   onToggleMuteChannel,
+  favouriteChannels,
+  onToggleFavouriteChannel,
   activeChannel,
   onSelectChannel,
   chatGroups,
@@ -1278,9 +1283,17 @@ export function ChatModal({
                     No private groups yet.
                   </div>
                 )}
-                {chatGroups.map((g) => {
+                {[...chatGroups]
+                  .sort((a, b) => {
+                    const fa = favouriteChannels[`group:${a.id}`.toLowerCase()] ? 1 : 0;
+                    const fb = favouriteChannels[`group:${b.id}`.toLowerCase()] ? 1 : 0;
+                    if (fa !== fb) return fb - fa;
+                    return (a.created_at || 0) - (b.created_at || 0);
+                  })
+                  .map((g) => {
                   const key = `group:${g.id}`;
                   const unread = unreadByChannel[key] || 0;
+                  const isFav = Boolean(favouriteChannels[key.toLowerCase()]);
                   return (
                     <button
                       key={g.id}
@@ -1289,7 +1302,7 @@ export function ChatModal({
                       onClick={() => onSelectChannel(key)}
                       title={`Members: ${g.members.join(', ')}`}
                     >
-                      <span className="nav-item-left" style={{ gap: 7, minWidth: 0 }}>
+                      <span className="nav-item-left" style={{ gap: 7, minWidth: 0, flex: 1 }}>
                         <span
                           style={{
                             width: 20,
@@ -1307,6 +1320,37 @@ export function ChatModal({
                         </span>
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {g.name}
+                        </span>
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          title={isFav ? 'Remove from favourites' : 'Add to favourites'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleFavouriteChannel(key);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onToggleFavouriteChannel(key);
+                            }
+                          }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            cursor: 'pointer',
+                            marginLeft: 'auto',
+                            padding: '2px',
+                            opacity: isFav ? 1 : 0.45,
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Heart
+                            size={12}
+                            fill={isFav ? '#f43f5e' : 'none'}
+                            color={isFav ? '#f43f5e' : 'var(--text-muted)'}
+                          />
                         </span>
                       </span>
                       {unread > 0 ? (
@@ -1336,10 +1380,18 @@ export function ChatModal({
                     No other members yet.
                   </div>
                 )}
-                {peerNames.map((name) => {
+                {[...peerNames]
+                  .sort((a, b) => {
+                    const fa = favouriteChannels[a.toLowerCase()] ? 1 : 0;
+                    const fb = favouriteChannels[b.toLowerCase()] ? 1 : 0;
+                    if (fa !== fb) return fb - fa;
+                    return 0;
+                  })
+                  .map((name) => {
                   const key = name.toLowerCase();
                   const isOnline = onlineSet.has(key);
                   const unread = unreadByChannel[key] || 0;
+                  const isFav = Boolean(favouriteChannels[key]);
                   const memberAvatar = members.find(
                     (m) => m.member_name.toLowerCase() === key,
                   )?.avatar_url;
@@ -1350,7 +1402,7 @@ export function ChatModal({
                       className={`nav-item ${activeChannel.toLowerCase() === key ? 'active' : ''}`}
                       onClick={() => onSelectChannel(name)}
                     >
-                      <span className="nav-item-left" style={{ gap: 6 }}>
+                      <span className="nav-item-left" style={{ gap: 6, minWidth: 0, flex: 1 }}>
                         <span
                           className="online-dot"
                           style={{ background: isOnline ? 'var(--success)' : 'var(--text-muted)', opacity: isOnline ? 1 : 0.4 }}
@@ -1368,7 +1420,38 @@ export function ChatModal({
                             }}
                           />
                         )}
-                        <span>{name}</span>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          title={isFav ? 'Remove from favourites' : 'Add to favourites'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleFavouriteChannel(name);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onToggleFavouriteChannel(name);
+                            }
+                          }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            cursor: 'pointer',
+                            marginLeft: 'auto',
+                            padding: '2px',
+                            opacity: isFav ? 1 : 0.45,
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Heart
+                            size={12}
+                            fill={isFav ? '#f43f5e' : 'none'}
+                            color={isFav ? '#f43f5e' : 'var(--text-muted)'}
+                          />
+                        </span>
                       </span>
                       {unread > 0 && (
                         <span className="count-pill" style={{ background: 'var(--accent)', color: '#fff' }}>

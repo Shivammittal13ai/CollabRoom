@@ -15,6 +15,7 @@ import {
   Folder as FolderIcon,
   FolderPlus,
   Hash,
+  Heart,
   Image as ImageIcon,
   Layers,
   LogOut,
@@ -201,6 +202,27 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
       const next = { ...prev, [k]: !prev[k] };
       try {
         localStorage.setItem(muteStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  };
+  const favStorageKey = `collabroom_fav_chats_${session.code}_${session.memberName.toLowerCase()}`;
+  const [favouriteChannels, setFavouriteChannels] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem(`collabroom_fav_chats_${session.code}_${session.memberName.toLowerCase()}`);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const toggleFavouriteChannel = (channel: string) => {
+    const k = channel.toLowerCase();
+    setFavouriteChannels((prev) => {
+      const next = { ...prev, [k]: !prev[k] };
+      try {
+        localStorage.setItem(favStorageKey, JSON.stringify(next));
       } catch {
         // ignore storage quota errors
       }
@@ -1823,36 +1845,77 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
               </span>
             </button>
 
-            {chatPeers.map((peer) => (
-              <button
-                key={peer.name}
-                type="button"
-                className="nav-item"
-                onClick={() => {
-                  setMediaMenu(null);
-                  setShowChat(false);
-                  setMiniChat({ open: true, channel: peer.name, refItems: targetItems });
-                }}
-              >
-                <span className="nav-item-left">
-                  <span
-                    className="online-dot"
-                    style={{
-                      background: peer.online ? 'var(--success)' : 'var(--text-muted)',
-                      opacity: peer.online ? 1 : 0.4,
+            {[...chatGroups]
+              .sort((a, b) => {
+                const fa = favouriteChannels[`group:${a.id}`.toLowerCase()] ? 1 : 0;
+                const fb = favouriteChannels[`group:${b.id}`.toLowerCase()] ? 1 : 0;
+                if (fa !== fb) return fb - fa;
+                return a.name.localeCompare(b.name);
+              })
+              .map((g) => {
+                const isFav = Boolean(favouriteChannels[`group:${g.id}`.toLowerCase()]);
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className="nav-item"
+                    onClick={() => {
+                      setMediaMenu(null);
+                      setShowChat(false);
+                      setMiniChat({ open: true, channel: `group:${g.id}`, refItems: targetItems });
                     }}
-                  />
-                  {peer.avatar && (
-                    <img
-                      src={peer.avatar}
-                      alt={peer.name}
-                      style={{ width: 18, height: 18, borderRadius: '50%', objectFit: 'cover' }}
-                    />
-                  )}
-                  <span>{peer.name}</span>
-                </span>
-              </button>
-            ))}
+                  >
+                    <span className="nav-item-left" style={{ gap: 6 }}>
+                      <Users size={13} color="var(--accent-text)" />
+                      <span>{g.name}</span>
+                      {isFav && <Heart size={11} fill="#f43f5e" color="#f43f5e" />}
+                    </span>
+                  </button>
+                );
+              })}
+
+            {[...chatPeers]
+              .sort((a, b) => {
+                const fa = favouriteChannels[a.name.toLowerCase()] ? 1 : 0;
+                const fb = favouriteChannels[b.name.toLowerCase()] ? 1 : 0;
+                if (fa !== fb) return fb - fa;
+                if (a.online !== b.online) return Number(b.online) - Number(a.online);
+                return a.name.localeCompare(b.name);
+              })
+              .map((peer) => {
+                const isFav = Boolean(favouriteChannels[peer.name.toLowerCase()]);
+                return (
+                  <button
+                    key={peer.name}
+                    type="button"
+                    className="nav-item"
+                    onClick={() => {
+                      setMediaMenu(null);
+                      setShowChat(false);
+                      setMiniChat({ open: true, channel: peer.name, refItems: targetItems });
+                    }}
+                  >
+                    <span className="nav-item-left">
+                      <span
+                        className="online-dot"
+                        style={{
+                          background: peer.online ? 'var(--success)' : 'var(--text-muted)',
+                          opacity: peer.online ? 1 : 0.4,
+                        }}
+                      />
+                      {peer.avatar && (
+                        <img
+                          src={peer.avatar}
+                          alt={peer.name}
+                          style={{ width: 18, height: 18, borderRadius: '50%', objectFit: 'cover' }}
+                        />
+                      )}
+                      <span>{peer.name}</span>
+                      {isFav && <Heart size={11} fill="#f43f5e" color="#f43f5e" />}
+                    </span>
+                  </button>
+                );
+              })}
           </div>
         );
       })()}
@@ -2280,6 +2343,8 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
         unreadByChannel={unreadByChannel}
         mutedChannels={mutedChannels}
         onToggleMuteChannel={toggleMuteChannel}
+        favouriteChannels={favouriteChannels}
+        onToggleFavouriteChannel={toggleFavouriteChannel}
         activeChannel={chatChannel}
         onSelectChannel={openChatChannel}
         onStartCall={(req) => {
