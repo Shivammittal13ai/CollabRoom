@@ -1947,7 +1947,7 @@ export function ChatModal({
 
           {/* Right: Messages + Context Menu + Picker */}
           <div
-            style={{ display: 'flex', flexDirection: 'column', minHeight: 0, position: 'relative' }}
+            style={{ display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, position: 'relative' }}
             onClick={() => {
               if (menuMsgId) setMenuMsgId(null);
               if (showHeaderMenu) setShowHeaderMenu(false);
@@ -2632,7 +2632,8 @@ export function ChatModal({
                     onContextMenu={openContextMenu}
                     style={{
                       alignSelf: isMe ? 'flex-end' : 'flex-start',
-                      maxWidth: '78%',
+                      maxWidth: '82%',
+                      minWidth: 0,
                       display: 'flex',
                       flexDirection: 'column',
                       alignItems: isMe ? 'flex-end' : 'flex-start',
@@ -2644,6 +2645,10 @@ export function ChatModal({
                   >
                     <div
                       style={{
+                        maxWidth: '100%',
+                        minWidth: 0,
+                        overflowWrap: 'anywhere',
+                        wordBreak: 'break-word',
                         background: isMe ? 'linear-gradient(135deg, var(--accent), #4f46e5)' : 'var(--bg-elevated)',
                         color: isMe ? '#fff' : 'var(--text)',
                         border: isMe ? 'none' : '1px solid var(--border-strong)',

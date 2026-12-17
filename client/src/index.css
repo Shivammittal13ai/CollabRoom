@@ -828,12 +828,21 @@ dialog::backdrop {
 .chat-window-narrow .chat-sidebar-search {
   display: none;
 }
+.chat-window-narrow .chat-composer {
+  gap: 4px;
+  padding: 4px 6px;
+}
+.chat-window-narrow .chat-composer-tools {
+  gap: 2px;
+}
 
 .chat-composer {
   display: flex;
   gap: 6px;
   margin-top: 10px;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   background: var(--bg-card);
   border: 1px solid var(--border-strong);
   border-radius: 16px;
@@ -860,7 +869,9 @@ dialog::backdrop {
 .chat-messages-canvas {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 10px;
