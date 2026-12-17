@@ -1176,17 +1176,18 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
               </span>
             </div>
           </div>
-          {installPrompt && (
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              style={{ padding: '4px 8px', fontSize: '0.72rem', flexShrink: 0 }}
-              onClick={() => installPrompt.prompt()}
-            >
-              <Download size={12} /> Install
-            </button>
-          )}
         </div>
+
+        {installPrompt && (
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            style={{ width: '100%', justifyContent: 'center', padding: '6px 10px', fontSize: '0.76rem' }}
+            onClick={() => installPrompt.prompt()}
+          >
+            <Download size={13} /> Install CollabRoom App
+          </button>
+        )}
 
         <div className="sidebar-divider" />
 
