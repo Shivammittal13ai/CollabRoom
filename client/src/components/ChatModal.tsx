@@ -244,6 +244,7 @@ export function ChatModal({
   // WhatsApp-style header Search, 3-dots menu, Starred filter & Chat Info
   const [showHeaderSearch, setShowHeaderSearch] = useState(false);
   const [headerSearchQuery, setHeaderSearchQuery] = useState('');
+  const [sidebarFilter, setSidebarFilter] = useState('');
   const [searchMatchIdx, setSearchMatchIdx] = useState(0);
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
   const [showStarredOnly, setShowStarredOnly] = useState(false);
@@ -1553,6 +1554,42 @@ export function ChatModal({
         <div className={`modal-body chat-modal-body ${chatSidebarOpen ? '' : 'chat-sidebar-hidden'}`}>
           {/* Left: Channels & Private DMs */}
           {chatSidebarOpen && <div className="chat-sidebar">
+            <div className="chat-sidebar-search" style={{ position: 'relative' }}>
+              <Search
+                size={12}
+                color="var(--text-muted)"
+                style={{ position: 'absolute', left: 9, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
+              />
+              <input
+                className="input"
+                style={{ fontSize: '0.76rem', padding: '5px 24px 5px 26px', borderRadius: 9 }}
+                placeholder="Filter chats..."
+                value={sidebarFilter}
+                onChange={(e) => setSidebarFilter(e.target.value)}
+              />
+              {sidebarFilter && (
+                <button
+                  type="button"
+                  onClick={() => setSidebarFilter('')}
+                  style={{
+                    position: 'absolute',
+                    right: 6,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--text-muted)',
+                    cursor: 'pointer',
+                    padding: 2,
+                    display: 'inline-flex',
+                  }}
+                  title="Clear filter"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+
             <div className="chat-sidebar-section">
               <div className="sidebar-section-title" style={{ paddingLeft: 4 }}>Room Channel</div>
               <button
@@ -1560,9 +1597,23 @@ export function ChatModal({
                 className={`nav-item ${activeChannel === 'group' ? 'active' : ''}`}
                 onClick={() => onSelectChannel('group')}
               >
-                <span className="nav-item-left">
-                  <Hash size={15} />
-                  <span>Group Chat</span>
+                <span className="nav-item-left" style={{ gap: 8 }}>
+                  <span
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: 7,
+                      background: 'var(--accent-soft)',
+                      color: 'var(--accent-text)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Hash size={13} />
+                  </span>
+                  <span style={{ fontWeight: 600 }}>Group Chat</span>
                 </span>
                 {(unreadByChannel['group'] || 0) > 0 && (
                   <span className="count-pill" style={{ background: 'var(--accent)', color: '#fff' }}>
@@ -1572,13 +1623,15 @@ export function ChatModal({
               </button>
             </div>
 
+            <div className="chat-sidebar-divider" />
+
             <div className="chat-sidebar-section">
               <div
                 className="sidebar-section-title"
                 style={{ paddingLeft: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <Lock size={11} /> Private Groups
+                  <Lock size={11} /> Private Groups {chatGroups.length > 0 && <span style={{ opacity: 0.7 }}>({chatGroups.length})</span>}
                 </span>
                 <button
                   type="button"
@@ -1678,6 +1731,7 @@ export function ChatModal({
                   </div>
                 )}
                 {[...chatGroups]
+                  .filter((g) => !sidebarFilter.trim() || g.name.toLowerCase().includes(sidebarFilter.trim().toLowerCase()))
                   .sort((a, b) => {
                     const fa = favouriteChannels[`group:${a.id}`.toLowerCase()] ? 1 : 0;
                     const fb = favouriteChannels[`group:${b.id}`.toLowerCase()] ? 1 : 0;
@@ -1718,6 +1772,7 @@ export function ChatModal({
                         <span
                           role="button"
                           tabIndex={0}
+                          className={`chat-fav-btn ${isFav ? 'is-fav' : ''}`}
                           title={isFav ? 'Remove from favourites' : 'Add to favourites'}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -1736,7 +1791,6 @@ export function ChatModal({
                             cursor: 'pointer',
                             marginLeft: 'auto',
                             padding: '2px',
-                            opacity: isFav ? 1 : 0.45,
                             flexShrink: 0,
                           }}
                         >
@@ -1762,10 +1816,15 @@ export function ChatModal({
               </div>
             </div>
 
+            <div className="chat-sidebar-divider" />
+
             <div className="chat-sidebar-section">
-              <div className="sidebar-section-title" style={{ paddingLeft: 4 }}>
+              <div
+                className="sidebar-section-title"
+                style={{ paddingLeft: 4, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+              >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <Users size={12} /> Private DMs
+                  <Users size={12} /> Private DMs {peerNames.length > 0 && <span style={{ opacity: 0.7 }}>({peerNames.length})</span>}
                 </span>
               </div>
               <div className="nav-list">
@@ -1775,6 +1834,7 @@ export function ChatModal({
                   </div>
                 )}
                 {[...peerNames]
+                  .filter((name) => !sidebarFilter.trim() || name.toLowerCase().includes(sidebarFilter.trim().toLowerCase()))
                   .sort((a, b) => {
                     const fa = favouriteChannels[a.toLowerCase()] ? 1 : 0;
                     const fb = favouriteChannels[b.toLowerCase()] ? 1 : 0;
@@ -1796,28 +1856,55 @@ export function ChatModal({
                       className={`nav-item ${activeChannel.toLowerCase() === key ? 'active' : ''}`}
                       onClick={() => onSelectChannel(name)}
                     >
-                      <span className="nav-item-left" style={{ gap: 6, minWidth: 0, flex: 1 }}>
-                        <span
-                          className="online-dot"
-                          style={{ background: isOnline ? 'var(--success)' : 'var(--text-muted)', opacity: isOnline ? 1 : 0.4 }}
-                        />
-                        {memberAvatar && (
-                          <img
-                            src={memberAvatar}
-                            alt={name}
+                      <span className="nav-item-left" style={{ gap: 8, minWidth: 0, flex: 1 }}>
+                        <span style={{ position: 'relative', width: 22, height: 22, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                          {memberAvatar ? (
+                            <img
+                              src={memberAvatar}
+                              alt={name}
+                              style={{
+                                width: 22,
+                                height: 22,
+                                borderRadius: '50%',
+                                objectFit: 'cover',
+                              }}
+                            />
+                          ) : (
+                            <span
+                              style={{
+                                width: 22,
+                                height: 22,
+                                borderRadius: '50%',
+                                background: 'rgba(255,255,255,0.08)',
+                                color: 'var(--text)',
+                                fontSize: '0.7rem',
+                                fontWeight: 700,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              {name.slice(0, 1).toUpperCase()}
+                            </span>
+                          )}
+                          <span
                             style={{
-                              width: 22,
-                              height: 22,
+                              position: 'absolute',
+                              right: -1,
+                              bottom: -1,
+                              width: 8,
+                              height: 8,
                               borderRadius: '50%',
-                              objectFit: 'cover',
-                              flexShrink: 0,
+                              background: isOnline ? 'var(--success)' : '#64748b',
+                              border: '1.5px solid var(--bg-elevated)',
                             }}
                           />
-                        )}
+                        </span>
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
                         <span
                           role="button"
                           tabIndex={0}
+                          className={`chat-fav-btn ${isFav ? 'is-fav' : ''}`}
                           title={isFav ? 'Remove from favourites' : 'Add to favourites'}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -1836,7 +1923,6 @@ export function ChatModal({
                             cursor: 'pointer',
                             marginLeft: 'auto',
                             padding: '2px',
-                            opacity: isFav ? 1 : 0.45,
                             flexShrink: 0,
                           }}
                         >

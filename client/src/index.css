@@ -774,11 +774,59 @@ dialog::backdrop {
 .chat-sidebar {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   border-right: 1px solid var(--border);
-  padding-right: 12px;
+  padding-right: 10px;
   min-height: 0;
   overflow-y: auto;
+}
+
+.chat-sidebar::-webkit-scrollbar {
+  width: 5px;
+}
+
+.chat-sidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.chat-sidebar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.2);
+  border-radius: 999px;
+}
+
+.chat-sidebar-divider {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border-strong), transparent);
+  margin: 2px 4px;
+  flex-shrink: 0;
+}
+
+.chat-sidebar .nav-item {
+  border-radius: 10px;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.chat-sidebar .nav-item.active {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.chat-sidebar .chat-fav-btn {
+  opacity: 0.35;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.chat-sidebar .nav-item:hover .chat-fav-btn,
+.chat-sidebar .chat-fav-btn.is-fav {
+  opacity: 1;
+}
+
+.chat-sidebar .chat-fav-btn:hover {
+  transform: scale(1.18);
+}
+
+.chat-window-narrow .chat-sidebar-divider,
+.chat-window-narrow .chat-sidebar-search {
+  display: none;
 }
 
 .chat-composer {
