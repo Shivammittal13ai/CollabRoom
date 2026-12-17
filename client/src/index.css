@@ -786,11 +786,16 @@ dialog::backdrop {
   gap: 6px;
   margin-top: 10px;
   align-items: center;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  padding: 6px 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
 }
 
 .chat-composer-tools {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   align-items: center;
   flex-shrink: 0;
 }
@@ -798,6 +803,68 @@ dialog::backdrop {
 .chat-composer-input {
   min-width: 0;
   flex: 1;
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  padding: 6px 8px !important;
+}
+
+.chat-messages-canvas {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 10px;
+  border-radius: 14px;
+  background-color: rgba(0, 0, 0, 0.14);
+  background-image:
+    radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.08), transparent 45%),
+    radial-gradient(circle at 80% 80%, rgba(16, 185, 129, 0.05), transparent 45%),
+    radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 22px 22px;
+  border: 1px solid var(--border);
+}
+
+.chat-messages-canvas::-webkit-scrollbar {
+  width: 6px;
+}
+
+.chat-messages-canvas::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.chat-messages-canvas::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 999px;
+}
+
+.chat-messages-canvas::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+.chat-date-divider {
+  align-self: center;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  padding: 3px 12px;
+  border-radius: 999px;
+  margin: 4px 0;
+  letter-spacing: 0.02em;
+}
+
+.chat-window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
 }
 
 .chat-floating-window {

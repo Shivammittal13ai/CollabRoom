@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import EmojiPicker, { Theme as EmojiTheme, type EmojiClickData } from 'emoji-picker-react';
 import {
   Bell,
@@ -1163,28 +1163,72 @@ export function ChatModal({
                 />
               )}
             </button>
-            <MessageCircle size={18} color="var(--accent)" style={{ flexShrink: 0 }} />
-            <h1 id="chat-modal-title" style={{ margin: 0, fontSize: '1.05rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {activeChannel === 'group'
-                ? 'Group Chat'
-                : activePrivateGroup
-                  ? activePrivateGroup.name
-                  : `Private Chat with ${activeChannel}`}
-            </h1>
-            {activeChannel !== 'group' && (
-              <span
-                className="count-pill chat-private-badge"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}
-                title={activePrivateGroup ? `Members: ${activePrivateGroup.members.join(', ')}` : 'Private 1-on-1 Chat'}
-              >
-                <Lock size={11} /> {activePrivateGroup ? `${activePrivateGroup.members.length} members` : 'Private'}
-              </span>
-            )}
-            {mutedChannels[activeChannel.toLowerCase()] && (
-              <span title="Notifications muted" style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--text-muted)', flexShrink: 0 }}>
-                <BellOff size={14} />
-              </span>
-            )}
+            <div
+              style={{
+                width: 32,
+                height: 32,
+                borderRadius: '50%',
+                background:
+                  activeChannel === 'group'
+                    ? 'linear-gradient(135deg, var(--accent), #4f46e5)'
+                    : activePrivateGroup
+                      ? 'var(--accent-soft)'
+                      : 'rgba(255,255,255,0.08)',
+                color: activeChannel === 'group' ? '#fff' : 'var(--accent-text)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+                fontWeight: 700,
+                fontSize: '0.82rem',
+              }}
+            >
+              {activeChannel === 'group' ? (
+                <Hash size={15} />
+              ) : activePrivateGroup ? (
+                <Users size={15} />
+              ) : (
+                activeChannel.slice(0, 1).toUpperCase()
+              )}
+            </div>
+            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                <h1 id="chat-modal-title" style={{ margin: 0, fontSize: '0.98rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {activeChannel === 'group'
+                    ? 'Group Chat'
+                    : activePrivateGroup
+                      ? activePrivateGroup.name
+                      : activeChannel}
+                </h1>
+                {mutedChannels[activeChannel.toLowerCase()] && (
+                  <span title="Notifications muted" style={{ display: 'inline-flex', alignItems: 'center', color: 'var(--text-muted)', flexShrink: 0 }}>
+                    <BellOff size={13} />
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {activeChannel === 'group' ? (
+                  <span>{members.length} members · {onlineMembers.length} online</span>
+                ) : activePrivateGroup ? (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <Lock size={10} /> Private Group · {activePrivateGroup.members.length} members
+                  </span>
+                ) : (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <span
+                      className="online-dot"
+                      style={{
+                        width: 6,
+                        height: 6,
+                        background: onlineSet.has(activeChannel.toLowerCase()) ? 'var(--success)' : 'var(--text-muted)',
+                        opacity: onlineSet.has(activeChannel.toLowerCase()) ? 1 : 0.5,
+                      }}
+                    />
+                    {onlineSet.has(activeChannel.toLowerCase()) ? 'Online · Private DM' : 'Offline · Private DM'}
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, position: 'relative' }}>
             <button
@@ -1458,49 +1502,51 @@ export function ChatModal({
 
             <span style={{ width: 1, height: 18, background: 'var(--border-strong)', margin: '0 2px' }} />
 
-            <button
-              type="button"
-              className={`btn btn-sm ${winMode === 'snap-left' ? 'btn-primary' : ''}`}
-              style={{ padding: '6px 7px' }}
-              onClick={() => setWinMode((m) => (m === 'snap-left' ? 'floating' : 'snap-left'))}
-              title="Snap Left (50% width — work on Media on the right)"
-              aria-label="Snap Left"
-            >
-              <PanelLeft size={14} />
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${winMode === 'snap-right' ? 'btn-primary' : ''}`}
-              style={{ padding: '6px 7px' }}
-              onClick={() => setWinMode((m) => (m === 'snap-right' ? 'floating' : 'snap-right'))}
-              title="Snap Right (50% width — work on Media on the left)"
-              aria-label="Snap Right"
-            >
-              <PanelRight size={14} />
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              style={{ padding: '6px 7px' }}
-              onClick={() => setWinMode('minimized')}
-              title="Minimize Chat"
-              aria-label="Minimize Chat"
-            >
-              <Minus size={14} />
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${winMode === 'maximized' ? 'btn-primary' : ''}`}
-              style={{ padding: '6px 7px' }}
-              onClick={() => setWinMode((m) => (m === 'maximized' ? 'floating' : 'maximized'))}
-              title={winMode === 'maximized' ? 'Restore window' : 'Maximize (Full screen)'}
-              aria-label={winMode === 'maximized' ? 'Restore window' : 'Maximize'}
-            >
-              {winMode === 'maximized' ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-            </button>
-            <button type="button" className="btn btn-sm" style={{ padding: '6px 8px' }} onClick={onClose} aria-label="Close chat" title="Close chat">
-              <X size={16} />
-            </button>
+            <div className="chat-window-controls">
+              <button
+                type="button"
+                className={`btn btn-sm ${winMode === 'snap-left' ? 'btn-primary' : ''}`}
+                style={{ padding: '5px 6px', border: 'none' }}
+                onClick={() => setWinMode((m) => (m === 'snap-left' ? 'floating' : 'snap-left'))}
+                title="Snap Left (50% width — work on Media on the right)"
+                aria-label="Snap Left"
+              >
+                <PanelLeft size={14} />
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${winMode === 'snap-right' ? 'btn-primary' : ''}`}
+                style={{ padding: '5px 6px', border: 'none' }}
+                onClick={() => setWinMode((m) => (m === 'snap-right' ? 'floating' : 'snap-right'))}
+                title="Snap Right (50% width — work on Media on the left)"
+                aria-label="Snap Right"
+              >
+                <PanelRight size={14} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ padding: '5px 6px', border: 'none' }}
+                onClick={() => setWinMode('minimized')}
+                title="Minimize Chat"
+                aria-label="Minimize Chat"
+              >
+                <Minus size={14} />
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${winMode === 'maximized' ? 'btn-primary' : ''}`}
+                style={{ padding: '5px 6px', border: 'none' }}
+                onClick={() => setWinMode((m) => (m === 'maximized' ? 'floating' : 'maximized'))}
+                title={winMode === 'maximized' ? 'Restore window' : 'Maximize (Full screen)'}
+                aria-label={winMode === 'maximized' ? 'Restore window' : 'Maximize'}
+              >
+                {winMode === 'maximized' ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              </button>
+              <button type="button" className="btn btn-sm" style={{ padding: '5px 7px', border: 'none' }} onClick={onClose} aria-label="Close chat" title="Close chat">
+                <X size={15} />
+              </button>
+            </div>
           </div>
         </div>
 
@@ -2329,9 +2375,9 @@ export function ChatModal({
               </div>
             )}
 
-            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10, paddingRight: 4 }}>
+            <div className="chat-messages-canvas">
               {displayedMessages.length === 0 && (
-                <div style={{ margin: 'auto', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.86rem' }}>
+                <div style={{ margin: 'auto', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.86rem', maxWidth: 320, lineHeight: 1.5 }}>
                   {showStarredOnly
                     ? 'No starred messages in this conversation.'
                     : activeChannel === 'group'
@@ -2341,7 +2387,18 @@ export function ChatModal({
                         : `Start a private conversation with ${activeChannel}. Only you two can see this.`}
                 </div>
               )}
-              {displayedMessages.map((m) => {
+              {displayedMessages.map((m, idx) => {
+                const msgDateStr = new Date(m.created_at).toDateString();
+                const prevDateStr = idx > 0 ? new Date(displayedMessages[idx - 1].created_at).toDateString() : null;
+                const showDateDivider = idx === 0 || msgDateStr !== prevDateStr;
+                const todayStr = new Date().toDateString();
+                const yestStr = new Date(Date.now() - 86400000).toDateString();
+                const dateLabel =
+                  msgDateStr === todayStr
+                    ? 'Today'
+                    : msgDateStr === yestStr
+                      ? 'Yesterday'
+                      : new Date(m.created_at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
                 const isMe = m.sender.toLowerCase() === auth.memberName.toLowerCase();
                 const reactionsMap = parseReactions(m.reactions);
                 const reactionEntries = Object.entries(reactionsMap).filter(([, arr]) => arr.length > 0);
@@ -2360,6 +2417,10 @@ export function ChatModal({
 
                 const isHighlighted = highlightedMsgId === m.id;
 
+                return (
+                  <Fragment key={m.id}>
+                    {showDateDivider && <div className="chat-date-divider">{dateLabel}</div>}
+                    {(() => {
                 if (m.msg_type === 'call') {
                   const isMissed = /missed|declined/i.test(m.body || '');
                   const isVideo = /video/i.test(m.body || '');
@@ -2497,10 +2558,11 @@ export function ChatModal({
                   >
                     <div
                       style={{
-                        background: isMe ? 'var(--accent)' : 'var(--bg-card)',
+                        background: isMe ? 'linear-gradient(135deg, var(--accent), #4f46e5)' : 'var(--bg-elevated)',
                         color: isMe ? '#fff' : 'var(--text)',
-                        border: isMe ? 'none' : '1px solid var(--border)',
-                        borderRadius: 12,
+                        border: isMe ? 'none' : '1px solid var(--border-strong)',
+                        borderRadius: isMe ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
+                        boxShadow: isMe ? '0 4px 14px rgba(99, 102, 241, 0.24)' : '0 2px 10px rgba(0, 0, 0, 0.16)',
                         padding: m.msg_type === 'gif' || m.msg_type === 'image' || m.msg_type === 'video' ? '6px' : '8px 12px',
                         fontSize: '0.88rem',
                       }}
@@ -2699,6 +2761,9 @@ export function ChatModal({
                       </div>
                     )}
                   </div>
+                );
+                    })()}
+                  </Fragment>
                 );
               })}
               <div ref={bottomRef} />
