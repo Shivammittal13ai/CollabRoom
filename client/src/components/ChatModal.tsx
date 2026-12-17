@@ -474,8 +474,7 @@ export function ChatModal({
   const docInputRef = useRef<HTMLInputElement>(null);
 
   // Windows-style floating, draggable, resizable, snappable & minimizable window state
-  const [winMode, setWinMode] = useState<'floating' | 'maximized' | 'minimized' | 'snap-left' | 'snap-right'>('floating');
-  const [winRect, setWinRect] = useState<{ x: number; y: number; width: number; height: number }>(() => {
+  const getDefaultWinRect = () => {
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
     const width = Math.min(920, Math.round(vw * 0.92));
@@ -486,8 +485,18 @@ export function ChatModal({
       width,
       height,
     };
-  });
+  };
+  const [winMode, setWinMode] = useState<'floating' | 'maximized' | 'minimized' | 'snap-left' | 'snap-right'>('floating');
+  const [winRect, setWinRect] = useState<{ x: number; y: number; width: number; height: number }>(getDefaultWinRect);
   const [miniPos, setMiniPos] = useState<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setWinMode('floating');
+      setWinRect(getDefaultWinRect());
+      setMiniPos(null);
+    }
+  }, [open]);
   const [chatSidebarOpen, setChatSidebarOpen] = useState<boolean>(() => {
     try {
       return localStorage.getItem('collabroom_chat_sidebar_open') !== 'false';
