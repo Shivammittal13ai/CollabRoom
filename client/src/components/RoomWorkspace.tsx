@@ -2142,8 +2142,8 @@ export function RoomWorkspace({ session, theme, onChangeTheme, onLeave, onRoomDe
         />
       )}
 
-      <Modal open={showMembers} onClose={() => setShowMembers(false)} labelledBy="members-ledger-title">
-        <div className="modal-shell" style={{ maxWidth: 440, margin: '0 auto' }}>
+      <Modal open={showMembers} onClose={() => setShowMembers(false)} labelledBy="members-ledger-title" maxWidth={460}>
+        <div className="modal-shell">
           <div className="modal-header">
             <h1 id="members-ledger-title" style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: 8 }}>
               <Users size={18} color="var(--accent)" /> Members

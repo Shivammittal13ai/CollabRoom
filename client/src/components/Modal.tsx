@@ -4,10 +4,11 @@ interface ModalProps {
   open: boolean;
   onClose: () => void;
   labelledBy: string;
+  maxWidth?: number | string;
   children: ReactNode;
 }
 
-export function Modal({ open, onClose, labelledBy, children }: ModalProps) {
+export function Modal({ open, onClose, labelledBy, maxWidth, children }: ModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -63,6 +64,7 @@ export function Modal({ open, onClose, labelledBy, children }: ModalProps) {
     <dialog
       ref={dialogRef}
       aria-labelledby={labelledBy}
+      style={maxWidth ? { maxWidth } : undefined}
       {...({ closedby: 'any' } as Record<string, string>)}
     >
       {open ? children : null}
