@@ -791,6 +791,51 @@ dialog::backdrop {
   flex: 1;
 }
 
+.chat-floating-window {
+  max-height: none;
+}
+
+.chat-window-narrow .chat-modal-header {
+  padding: 10px 12px;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.chat-window-narrow .chat-modal-body {
+  grid-template-columns: 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
+  padding: 10px 12px;
+  gap: 8px;
+}
+.chat-window-narrow .chat-sidebar {
+  flex-direction: row;
+  align-items: center;
+  border-right: none;
+  border-bottom: 1px solid var(--border);
+  padding-right: 0;
+  padding-bottom: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  gap: 6px;
+}
+.chat-window-narrow .chat-sidebar-section {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.chat-window-narrow .chat-sidebar-section .sidebar-section-title {
+  display: none;
+}
+.chat-window-narrow .chat-sidebar .nav-list {
+  flex-direction: row;
+  gap: 6px;
+}
+.chat-window-narrow .chat-sidebar .nav-item {
+  white-space: nowrap;
+  padding: 6px 10px;
+  font-size: 0.8rem;
+}
+
 @media (max-width: 768px) {
   .chat-modal-shell {
     height: 92dvh;

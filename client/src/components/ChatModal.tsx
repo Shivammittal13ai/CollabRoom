@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import EmojiPicker, { Theme as EmojiTheme, type EmojiClickData } from 'emoji-picker-react';
 import {
   Bell,
@@ -16,16 +16,22 @@ import {
   Film,
   FolderOpen,
   Forward,
+  GripHorizontal,
   Hash,
   Heart,
   History,
   Image as ImageIcon,
   Info,
   Lock,
+  Maximize2,
   MessageCircle,
   Mic,
+  Minimize2,
+  Minus,
   MoreVertical,
   Music,
+  PanelLeft,
+  PanelRight,
   Paperclip,
   Phone,
   PhoneMissed,
@@ -47,7 +53,6 @@ import {
 import { api, type AuthContext } from '../lib/api';
 import { getSocket } from '../lib/socket';
 import type { ChatGroup, ChatMessage, MemberRole, PresenceMember, RoomItem, RoomMember } from '../types';
-import { Modal } from './Modal';
 import { parseRefItems, resolveRefKind } from './MiniChatWidget';
 import type { ActiveCallRequest } from './VoiceCallOverlay';
 
@@ -272,6 +277,146 @@ export function ChatModal({
   const lastTypingEmitRef = useRef(0);
   const mediaInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
+
+  // Windows-style floating, draggable, resizable, snappable & minimizable window state
+  const [winMode, setWinMode] = useState<'floating' | 'maximized' | 'minimized' | 'snap-left' | 'snap-right'>('floating');
+  const [winRect, setWinRect] = useState<{ x: number; y: number; width: number; height: number }>(() => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const width = Math.min(920, Math.round(vw * 0.92));
+    const height = Math.min(680, Math.round(vh * 0.85));
+    return {
+      x: Math.max(12, Math.round((vw - width) / 2)),
+      y: Math.max(12, Math.round((vh - height) / 2)),
+      width,
+      height,
+    };
+  });
+  const [miniPos, setMiniPos] = useState<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const onResize = () => {
+      setWinRect((prev) => {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const width = Math.min(prev.width, vw - 16);
+        const height = Math.min(prev.height, vh - 16);
+        const x = Math.max(8, Math.min(prev.x, vw - width - 8));
+        const y = Math.max(8, Math.min(prev.y, vh - height - 8));
+        return { x, y, width, height };
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  function startWindowDrag(e: ReactPointerEvent<HTMLDivElement>) {
+    if ((e.target as HTMLElement).closest('button, input, select, a')) return;
+    if (winMode === 'maximized') return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let baseRect = winRect;
+    if (winMode === 'snap-left' || winMode === 'snap-right') {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const w = Math.min(720, Math.round(vw * 0.65));
+      const h = Math.min(620, Math.round(vh * 0.8));
+      baseRect = {
+        x: Math.max(8, Math.min(e.clientX - Math.round(w / 2), vw - w - 8)),
+        y: Math.max(8, e.clientY - 20),
+        width: w,
+        height: h,
+      };
+      setWinMode('floating');
+      setWinRect(baseRect);
+    }
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      setWinRect({
+        ...baseRect,
+        x: Math.max(8, Math.min(vw - baseRect.width - 8, baseRect.x + dx)),
+        y: Math.max(8, Math.min(vh - 60, baseRect.y + dy)),
+      });
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
+  function startMiniDrag(e: ReactPointerEvent<HTMLDivElement>) {
+    if ((e.target as HTMLElement).closest('button')) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    const rect = el.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origX = rect.left;
+    const origY = rect.top;
+    const onMove = (ev: PointerEvent) => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      setMiniPos({
+        x: Math.max(8, Math.min(vw - rect.width - 8, origX + (ev.clientX - startX))),
+        y: Math.max(8, Math.min(vh - rect.height - 8, origY + (ev.clientY - startY))),
+      });
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
+  function startWindowResize(dir: 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw', e: ReactPointerEvent<HTMLDivElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const orig = { ...winRect };
+    if (winMode !== 'floating') {
+      setWinMode('floating');
+    }
+    const minW = 340;
+    const minH = 320;
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      let { x, y, width, height } = orig;
+      if (dir.includes('e')) {
+        width = Math.max(minW, Math.min(vw - x - 8, orig.width + dx));
+      }
+      if (dir.includes('s')) {
+        height = Math.max(minH, Math.min(vh - y - 8, orig.height + dy));
+      }
+      if (dir.includes('w')) {
+        const nextW = Math.max(minW, Math.min(orig.x + orig.width - 8, orig.width - dx));
+        x = orig.x + (orig.width - nextW);
+        width = nextW;
+      }
+      if (dir.includes('n')) {
+        const nextH = Math.max(minH, Math.min(orig.y + orig.height - 8, orig.height - dy));
+        y = orig.y + (orig.height - nextH);
+        height = nextH;
+      }
+      setWinRect({ x, y, width, height });
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
 
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
@@ -853,10 +998,130 @@ export function ChatModal({
     recorder.stop();
   }
 
+  if (!open) return null;
+
+  const totalUnread = Object.values(unreadByChannel).reduce((sum, n) => sum + (n || 0), 0);
+
+  if (winMode === 'minimized') {
+    return (
+      <div
+        onPointerDown={startMiniDrag}
+        style={{
+          position: 'fixed',
+          ...(miniPos ? { left: miniPos.x, top: miniPos.y } : { right: 20, bottom: 20 }),
+          zIndex: 960,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          padding: '9px 14px',
+          borderRadius: 999,
+          background: 'var(--bg-elevated)',
+          border: '1px solid var(--border-strong)',
+          boxShadow: '0 14px 36px rgba(0,0,0,0.45)',
+          cursor: 'grab',
+          userSelect: 'none',
+        }}
+        title="Drag to move"
+      >
+        <GripHorizontal size={14} color="var(--text-muted)" />
+        <MessageCircle size={16} color="var(--accent)" />
+        <span style={{ fontWeight: 700, fontSize: '0.84rem' }}>
+          {activeChannel === 'group'
+            ? 'Group Chat'
+            : activePrivateGroup
+              ? activePrivateGroup.name
+              : activeChannel}
+        </span>
+        {totalUnread > 0 && (
+          <span className="count-pill" style={{ background: 'var(--accent)', color: '#fff', fontSize: '0.72rem' }}>
+            {totalUnread}
+          </span>
+        )}
+        <button
+          type="button"
+          className="btn btn-sm"
+          style={{ padding: '3px 7px' }}
+          onClick={() => setWinMode('floating')}
+          title="Restore chat window"
+        >
+          <Maximize2 size={13} />
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          style={{ padding: '3px 7px' }}
+          onClick={onClose}
+          title="Close chat"
+        >
+          <X size={13} />
+        </button>
+      </div>
+    );
+  }
+
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
+  const activeWidth =
+    winMode === 'maximized'
+      ? vw
+      : winMode === 'snap-left' || winMode === 'snap-right'
+        ? Math.round(vw / 2)
+        : winRect.width;
+  const isNarrowWindow = activeWidth < 560;
+
+  const windowBoxStyle: React.CSSProperties =
+    winMode === 'maximized'
+      ? { position: 'fixed', inset: 8, width: 'auto', height: 'auto', zIndex: 960, borderRadius: 14 }
+      : winMode === 'snap-left'
+        ? { position: 'fixed', left: 8, top: 8, bottom: 8, width: 'calc(50vw - 12px)', height: 'auto', zIndex: 960, borderRadius: 14 }
+        : winMode === 'snap-right'
+          ? { position: 'fixed', right: 8, top: 8, bottom: 8, width: 'calc(50vw - 12px)', height: 'auto', zIndex: 960, borderRadius: 14 }
+          : {
+              position: 'fixed',
+              left: winRect.x,
+              top: winRect.y,
+              width: winRect.width,
+              height: winRect.height,
+              zIndex: 960,
+              borderRadius: 16,
+            };
+
   return (
-    <Modal open={open} onClose={onClose} labelledBy="chat-modal-title">
-      <div className="modal-shell chat-modal-shell">
-        <div className="modal-header chat-modal-header">
+    <div
+      role="dialog"
+      aria-labelledby="chat-modal-title"
+      className={`modal-shell chat-modal-shell chat-floating-window ${isNarrowWindow ? 'chat-window-narrow' : ''}`}
+      style={{
+        ...windowBoxStyle,
+        background: 'var(--bg-elevated)',
+        border: '1px solid var(--border-strong)',
+        boxShadow: '0 22px 60px rgba(0,0,0,0.55)',
+        overflow: 'hidden',
+      }}
+    >
+      {/* Edge & Corner Resize Handles (Windows-style) */}
+      {winMode !== 'maximized' && (
+        <>
+          <div onPointerDown={(e) => startWindowResize('n', e)} style={{ position: 'absolute', top: 0, left: 10, right: 10, height: 5, cursor: 'ns-resize', zIndex: 70 }} />
+          <div onPointerDown={(e) => startWindowResize('s', e)} style={{ position: 'absolute', bottom: 0, left: 10, right: 10, height: 6, cursor: 'ns-resize', zIndex: 70 }} />
+          <div onPointerDown={(e) => startWindowResize('w', e)} style={{ position: 'absolute', left: 0, top: 10, bottom: 10, width: 6, cursor: 'ew-resize', zIndex: 70 }} />
+          <div onPointerDown={(e) => startWindowResize('e', e)} style={{ position: 'absolute', right: 0, top: 10, bottom: 10, width: 6, cursor: 'ew-resize', zIndex: 70 }} />
+          <div onPointerDown={(e) => startWindowResize('nw', e)} style={{ position: 'absolute', top: 0, left: 0, width: 12, height: 12, cursor: 'nwse-resize', zIndex: 75 }} />
+          <div onPointerDown={(e) => startWindowResize('ne', e)} style={{ position: 'absolute', top: 0, right: 0, width: 12, height: 12, cursor: 'nesw-resize', zIndex: 75 }} />
+          <div onPointerDown={(e) => startWindowResize('sw', e)} style={{ position: 'absolute', bottom: 0, left: 0, width: 12, height: 12, cursor: 'nesw-resize', zIndex: 75 }} />
+          <div onPointerDown={(e) => startWindowResize('se', e)} style={{ position: 'absolute', bottom: 0, right: 0, width: 14, height: 14, cursor: 'nwse-resize', zIndex: 75 }} />
+        </>
+      )}
+
+      <div
+        className="modal-header chat-modal-header"
+        onPointerDown={startWindowDrag}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest('button, input, select, a')) return;
+          setWinMode((m) => (m === 'maximized' ? 'floating' : 'maximized'));
+        }}
+        style={{ cursor: winMode === 'maximized' ? 'default' : 'grab', userSelect: 'none' }}
+        title="Drag to move · Double-click to maximize"
+      >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
             <MessageCircle size={18} color="var(--accent)" style={{ flexShrink: 0 }} />
             <h1 id="chat-modal-title" style={{ margin: 0, fontSize: '1.05rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -1151,6 +1416,48 @@ export function ChatModal({
               )}
             </div>
 
+            <span style={{ width: 1, height: 18, background: 'var(--border-strong)', margin: '0 2px' }} />
+
+            <button
+              type="button"
+              className={`btn btn-sm ${winMode === 'snap-left' ? 'btn-primary' : ''}`}
+              style={{ padding: '6px 7px' }}
+              onClick={() => setWinMode((m) => (m === 'snap-left' ? 'floating' : 'snap-left'))}
+              title="Snap Left (50% width — work on Media on the right)"
+              aria-label="Snap Left"
+            >
+              <PanelLeft size={14} />
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${winMode === 'snap-right' ? 'btn-primary' : ''}`}
+              style={{ padding: '6px 7px' }}
+              onClick={() => setWinMode((m) => (m === 'snap-right' ? 'floating' : 'snap-right'))}
+              title="Snap Right (50% width — work on Media on the left)"
+              aria-label="Snap Right"
+            >
+              <PanelRight size={14} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ padding: '6px 7px' }}
+              onClick={() => setWinMode('minimized')}
+              title="Minimize Chat"
+              aria-label="Minimize Chat"
+            >
+              <Minus size={14} />
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${winMode === 'maximized' ? 'btn-primary' : ''}`}
+              style={{ padding: '6px 7px' }}
+              onClick={() => setWinMode((m) => (m === 'maximized' ? 'floating' : 'maximized'))}
+              title={winMode === 'maximized' ? 'Restore window' : 'Maximize (Full screen)'}
+              aria-label={winMode === 'maximized' ? 'Restore window' : 'Maximize'}
+            >
+              {winMode === 'maximized' ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+            </button>
             <button type="button" className="btn btn-sm" style={{ padding: '6px 8px' }} onClick={onClose} aria-label="Close chat" title="Close chat">
               <X size={16} />
             </button>
@@ -2995,6 +3302,5 @@ export function ChatModal({
           </div>
         </div>
       </div>
-    </Modal>
   );
 }
