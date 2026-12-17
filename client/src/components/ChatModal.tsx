@@ -34,9 +34,11 @@ import {
   PanelLeft,
   PanelRight,
   Paperclip,
+  Pause,
   Phone,
   PhoneMissed,
   Pin,
+  Play,
   Plus,
   Reply,
   Search,
@@ -190,6 +192,197 @@ function MessageTicks({ message, myName, lightBg = false }: { message: ChatMessa
     <span title="Sent" style={{ display: 'inline-flex', verticalAlign: 'middle' }}>
       <Check size={14} color={baseColor} />
     </span>
+  );
+}
+
+const WAVEFORM_BARS = [35, 65, 48, 85, 58, 92, 42, 74, 88, 52, 68, 95, 44, 78, 60, 86, 50, 72, 90, 46, 66, 80, 54, 38];
+
+function formatAudioClock(sec: number) {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function ChatAudioPlayer({ src, title, isMe }: { src: string; title: string; isMe: boolean }) {
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [rate, setRate] = useState<1 | 1.5 | 2>(1);
+
+  const isVoiceNote = /voice/i.test(title) || /\.webm(\?|$)/i.test(src);
+  const progress = duration > 0 ? Math.min(1, currentTime / duration) : 0;
+
+  function togglePlay() {
+    const el = audioRef.current;
+    if (!el) return;
+    if (playing) {
+      el.pause();
+      setPlaying(false);
+    } else {
+      el.play().then(() => setPlaying(true)).catch(() => {});
+    }
+  }
+
+  function cycleRate() {
+    const next: 1 | 1.5 | 2 = rate === 1 ? 1.5 : rate === 1.5 ? 2 : 1;
+    setRate(next);
+    if (audioRef.current) audioRef.current.playbackRate = next;
+  }
+
+  function seekToRatio(ratio: number) {
+    const el = audioRef.current;
+    if (!el || !duration) return;
+    const t = Math.max(0, Math.min(duration, ratio * duration));
+    el.currentTime = t;
+    setCurrentTime(t);
+  }
+
+  return (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 7,
+        minWidth: 230,
+        maxWidth: 300,
+        padding: '4px 2px',
+      }}
+    >
+      <audio
+        ref={audioRef}
+        src={src}
+        preload="metadata"
+        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime || 0)}
+        onEnded={() => {
+          setPlaying(false);
+          setCurrentTime(0);
+        }}
+      />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+        <button
+          type="button"
+          onClick={togglePlay}
+          aria-label={playing ? 'Pause audio' : 'Play audio'}
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: '50%',
+            border: 'none',
+            background: isMe ? 'rgba(255,255,255,0.22)' : 'linear-gradient(135deg, var(--accent), #7c3aed)',
+            color: '#fff',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+            flexShrink: 0,
+            boxShadow: '0 4px 12px rgba(0,0,0,0.22)',
+          }}
+        >
+          {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" style={{ marginLeft: 2 }} />}
+        </button>
+
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+            {isVoiceNote ? (
+              <Mic size={12} style={{ flexShrink: 0, opacity: 0.9 }} />
+            ) : (
+              <Music size={12} style={{ flexShrink: 0, opacity: 0.9 }} />
+            )}
+            <span
+              style={{
+                fontSize: '0.76rem',
+                fontWeight: 600,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+              title={title}
+            >
+              {title || (isVoiceNote ? 'Voice message' : 'Audio file')}
+            </span>
+          </div>
+
+          <div
+            role="slider"
+            aria-label="Audio progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progress * 100)}
+            tabIndex={0}
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              seekToRatio((e.clientX - rect.left) / rect.width);
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 2,
+              height: 20,
+              cursor: 'pointer',
+            }}
+          >
+            {WAVEFORM_BARS.map((h, i) => {
+              const filled = i / WAVEFORM_BARS.length <= progress;
+              return (
+                <span
+                  key={i}
+                  style={{
+                    flex: 1,
+                    height: `${h}%`,
+                    borderRadius: 999,
+                    background: filled
+                      ? isMe
+                        ? '#ffffff'
+                        : 'var(--accent)'
+                      : isMe
+                        ? 'rgba(255,255,255,0.32)'
+                        : 'rgba(148,163,184,0.35)',
+                    transition: 'background 0.12s ease',
+                  }}
+                />
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.68rem', opacity: 0.88 }}>
+        <span>
+          {formatAudioClock(currentTime)} / {formatAudioClock(duration)}
+        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button
+            type="button"
+            onClick={cycleRate}
+            style={{
+              border: '1px solid rgba(255,255,255,0.22)',
+              background: isMe ? 'rgba(0,0,0,0.18)' : 'var(--bg-hover)',
+              color: 'inherit',
+              borderRadius: 999,
+              padding: '1px 6px',
+              fontSize: '0.66rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+            title="Playback speed"
+          >
+            {rate}x
+          </button>
+          <a
+            href={src}
+            download={title || 'audio'}
+            style={{ color: 'inherit', display: 'inline-flex', alignItems: 'center', opacity: 0.9 }}
+            title="Download audio"
+          >
+            <Download size={13} />
+          </a>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -2785,26 +2978,53 @@ export function ChatModal({
                           style={{ maxWidth: 250, maxHeight: 210, borderRadius: 8, display: 'block' }}
                         />
                       ) : m.msg_type === 'video' && m.media_url ? (
-                        <video
-                          src={m.media_url}
-                          controls
-                          playsInline
+                        <div
                           onClick={(e) => e.stopPropagation()}
-                          style={{ maxWidth: 260, maxHeight: 200, borderRadius: 8, display: 'block' }}
-                        />
-                      ) : m.msg_type === 'audio' && m.media_url ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }} onClick={(e) => e.stopPropagation()}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.78rem', opacity: 0.9 }}>
-                            <Mic size={14} />
-                            <span>{m.body || 'Voice message'}</span>
+                          style={{
+                            minWidth: 220,
+                            maxWidth: 320,
+                            borderRadius: 10,
+                            overflow: 'hidden',
+                            background: '#05070d',
+                            border: '1px solid rgba(255,255,255,0.14)',
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              padding: '5px 9px',
+                              background: 'rgba(255,255,255,0.06)',
+                              fontSize: '0.73rem',
+                              color: '#e2e8f0',
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                              <Film size={12} color="#a5b4fc" style={{ flexShrink: 0 }} />
+                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>
+                                {m.body || 'Video'}
+                              </span>
+                            </span>
+                            <a
+                              href={m.media_url}
+                              download={m.body || 'video'}
+                              style={{ color: '#cbd5e1', display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}
+                              title="Download video"
+                            >
+                              <Download size={13} />
+                            </a>
                           </div>
-                          <audio
-                            controls
+                          <video
                             src={m.media_url}
-                            preload="metadata"
-                            style={{ maxWidth: 250, height: 36 }}
+                            controls
+                            playsInline
+                            style={{ width: '100%', maxHeight: 260, display: 'block', background: '#000' }}
                           />
                         </div>
+                      ) : m.msg_type === 'audio' && m.media_url ? (
+                        <ChatAudioPlayer src={m.media_url} title={m.body || 'Voice message'} isMe={isMe} />
                       ) : m.msg_type === 'file' && m.media_url ? (
                         <a
                           href={m.media_url}
